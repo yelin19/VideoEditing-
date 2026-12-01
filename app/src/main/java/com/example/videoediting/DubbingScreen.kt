@@ -55,12 +55,21 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.media3.common.Player
+import android.content.Context
+import android.util.Base64
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONObject
+import java.io.File
+import java.net.HttpURLConnection
+import java.net.URL
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -78,9 +87,12 @@ internal fun DubbingScreen(
     onCuesChange: (List<SubtitleCue>) -> Unit,
     onBack: () -> Unit
 ) {
+    val context = LocalContext.current
     var cues by remember(initialCues) { mutableStateOf(initialCues) }
     var positionMs by remember { mutableStateOf(0L) }
     var generatedIndex by remember { mutableIntStateOf(-1) }
+    var generatingIndex by remember { mutableIntStateOf(-1) }
+    var generationMessage by remember { mutableStateOf<String?>(null) }
     val cardListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
@@ -99,14 +111,14 @@ internal fun DubbingScreen(
             TextButton(onClick = { }) { Text("Export", color = Color.White) }
         }
 
-        Column(Modifier.padding(horizontal = 12.dp).weight(.95f)) {
-            Box(Modifier.fillMaxWidth().weight(1f).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
+        Column(Modifier.padding(horizontal = 12.dp).weight(1.18f)) {
+            Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
                 if (videoUri != null) {
-                    VideoPreview(videoUri, audioUri, false, 1f, false, 1f, true, 1f, 0, Modifier.fillMaxSize()) { positionMs = it }
+                    VideoPreview(videoUri, audioUri, false, 1f, false, 1f, true, 1f, 0, Modifier.fillMaxSize(), fillVideo = true, onPosition = { positionMs = it })
                     val cue = cues.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
                     if (cue != null) {
-                        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 18.dp, vertical = 30.dp).clip(RoundedCornerShape(6.dp)).background(Color(0xFF3569B8)).padding(horizontal = 10.dp, vertical = 6.dp)) {
-                            Text(cue.text, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis)
+                        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 22.dp).clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = .72f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+                            Text(cue.text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
                         }
                     }
                 } else {
@@ -124,12 +136,13 @@ internal fun DubbingScreen(
 
             SyncedMiniTimeline(cues, positionMs, onSeek = { positionMs = it })
 
-            Row(Modifier.fillMaxWidth().padding(top = 7.dp, bottom = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.RecordVoiceOver, null, tint = Cyan, modifier = Modifier.size(20.dp))
-                Spacer(Modifier.width(7.dp))
-                Text("SCRIPT & VOICEOVER EDITOR", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${cues.size} clips", color = Color(0xFF9299AE), fontSize = 11.sp)
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.RecordVoiceOver, null, tint = Cyan, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(6.dp))
+                Text("SCRIPT & VOICEOVER EDITOR", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${cues.size} clips", color = Color(0xFF9299AE), fontSize = 10.sp)
             }
+            generationMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
         }
 
         if (cues.isEmpty()) {
@@ -151,9 +164,20 @@ internal fun DubbingScreen(
                     onCuesChange(cues)
                 },
                 onSeek = { positionMs = it },
-                onGenerate = { index ->
-                    generatedIndex = index
-                    scope.launch { cardListState.animateScrollToItem(index) }
+                onGenerate = { index, profile ->
+                    generatingIndex = index
+                    generationMessage = "Creating ${profile.label} voice with Gemini…"
+                    scope.launch {
+                        val result = GeminiTtsClient.generate(context, cues[index].text, profile)
+                        generatingIndex = -1
+                        result.onSuccess {
+                            generatedIndex = index
+                            generationMessage = "Gemini voice ready · ${profile.label}"
+                        }.onFailure {
+                            generationMessage = it.message ?: "Gemini voice generation failed"
+                        }
+                        cardListState.animateScrollToItem(index)
+                    }
                 }
             )
         }
@@ -166,40 +190,32 @@ private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, onSeek
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(45.dp).height(94.dp)) {
-                Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.SpaceEvenly) {
-                    Text("TXT", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("VOICE", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                    Text("WAVE", color = Color(0xFF7DDAFF), fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                }
-            }
-            Box(Modifier.width(760.dp).height(94.dp)) {
+            Box(Modifier.width(45.dp).height(72.dp), contentAlignment = Alignment.CenterStart) { Text("WAVE", color = Color(0xFF7DDAFF), fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+            Box(Modifier.width(760.dp).height(72.dp)) {
                 val cursorX = 760f * positionMs.toFloat() / total
                 Canvas(Modifier.fillMaxSize()) {
-                    drawRect(TimelineTrack, size = androidx.compose.ui.geometry.Size(size.width, 28f), topLeft = androidx.compose.ui.geometry.Offset(0f, 4f))
-                    drawRect(TimelineTrack, size = androidx.compose.ui.geometry.Size(size.width, 28f), topLeft = androidx.compose.ui.geometry.Offset(0f, 34f))
+                    drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, 22f), androidx.compose.ui.geometry.Size(size.width, 26f), CornerRadius(6f, 6f))
                     cues.forEachIndexed { index, cue ->
                         val left = size.width * cue.startMs / total
                         val right = (size.width * cue.endMs / total).coerceAtLeast(left + 18f)
                         val active = positionMs >= cue.startMs && positionMs < cue.endMs
-                        drawRoundRect(if (active) Cyan.copy(alpha = .88f) else Color(0xFF4D78A5), androidx.compose.ui.geometry.Offset(left, 6f), androidx.compose.ui.geometry.Size(right - left, 24f), CornerRadius(5f, 5f))
-                        drawRoundRect(if (active) Violet.copy(alpha = .95f) else Color(0xFF6A4E9D), androidx.compose.ui.geometry.Offset(left, 36f), androidx.compose.ui.geometry.Size(right - left, 24f), CornerRadius(5f, 5f))
+                        drawRoundRect(if (active) Cyan.copy(alpha = .88f) else Color(0xFF4D78A5), androidx.compose.ui.geometry.Offset(left, 23f), androidx.compose.ui.geometry.Size(right - left, 24f), CornerRadius(5f, 5f))
                         val center = (left + right) / 2f
                         for (bar in 0 until 10) {
                             val height = 5f + abs(sin((index + 1) * (bar + 2).toDouble())).toFloat() * 17f
-                            drawLine(Color(0xFF74E8FF), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 84f - height), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 84f + height), 2.5f, StrokeCap.Round)
+                            drawLine(Color(0xFF74E8FF), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f - height), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f + height), 2.5f, StrokeCap.Round)
                         }
                     }
                     drawLine(Color.White, androidx.compose.ui.geometry.Offset(cursorX, 0f), androidx.compose.ui.geometry.Offset(cursorX, size.height), 2f)
                 }
-                Row(Modifier.fillMaxWidth().height(20.dp), horizontalArrangement = Arrangement.SpaceBetween) {
+                Row(Modifier.fillMaxWidth().height(16.dp), horizontalArrangement = Arrangement.SpaceBetween) {
                     Text("00:00", color = Color(0xFF9DA4B5), fontSize = 9.sp)
                     Text(formatDubbingTime(total / 2), color = Color(0xFF9DA4B5), fontSize = 9.sp)
                     Text(formatDubbingTime(total), color = Color(0xFF9DA4B5), fontSize = 9.sp)
                 }
             }
         }
-        Text("Swipe left / right to scrub · subtitle blocks and voice waveforms are synced", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Swipe left / right to scrub · one synced AI audio waveform", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -212,7 +228,7 @@ private fun SubtitleVoiceCards(
     modifier: Modifier,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
-    onGenerate: (Int) -> Unit
+    onGenerate: (Int, GeminiVoiceProfile) -> Unit
 ) {
     LazyColumn(state = listState, modifier = modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
         itemsIndexed(cues, key = { index, cue -> "${cue.startMs}-$index" }) { index, cue ->
@@ -229,10 +245,12 @@ private fun SubtitleVoiceCard(
     generated: Boolean,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
-    onGenerate: (Int) -> Unit
+    onGenerate: (Int, GeminiVoiceProfile) -> Unit
 ) {
     var voiceMenu by remember { mutableStateOf(false) }
-    var voice by remember { mutableStateOf("Female · Clara (UK)") }
+    var emotionMenu by remember { mutableStateOf(false) }
+    var voice by remember { mutableStateOf(GeminiVoiceProfile.FEMALE_MIDDLE) }
+    var emotion by remember { mutableStateOf(GeminiEmotion.NEUTRAL) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(DubbingCard).border(if (active) 2.dp else 1.dp, if (active) Cyan else Color(0xFF3B4255), RoundedCornerShape(17.dp)).clickable { onSeek(cue.startMs) }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${formatDubbingTime(cue.startMs)} – ${formatDubbingTime(cue.endMs)}", color = if (active) Cyan else Color(0xFFA8AFC0), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -243,18 +261,28 @@ private fun SubtitleVoiceCard(
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
                 Button(onClick = { voiceMenu = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171A24)), shape = RoundedCornerShape(10.dp)) {
-                    Text(voice, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 12.sp, color = Color.White)
+                    Text(voice.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Color.White)
                 }
                 DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
-                    listOf("Female · Clara (UK)", "Male · Ethan (US)", "Female · May (Myanmar)").forEach { option ->
-                        DropdownMenuItem(text = { Text(option) }, onClick = { voice = option; voiceMenu = false })
+                    GeminiVoiceProfile.options.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { voice = option; voiceMenu = false })
                     }
                 }
             }
-            Button(onClick = { onGenerate(index) }, modifier = Modifier.widthIn(min = 135.dp).height(48.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generated) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
+            Box(Modifier.weight(.72f)) {
+                Button(onClick = { emotionMenu = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171A24)), shape = RoundedCornerShape(10.dp)) {
+                    Text(emotion.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Color.White)
+                }
+                DropdownMenu(expanded = emotionMenu, onDismissRequest = { emotionMenu = false }) {
+                    GeminiEmotion.options.forEach { option ->
+                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { emotion = option; emotionMenu = false })
+                    }
+                }
+            }
+            Button(onClick = { onGenerate(index, voice.copy(emotion = emotion)) }, modifier = Modifier.widthIn(min = 118.dp).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generated) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
                 Icon(if (generated) Icons.Default.Stop else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generated) "Voice ready" else "Generate Voice", fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                Text(if (generated) "Voice ready" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
@@ -268,4 +296,82 @@ private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
 private fun formatDubbingTime(milliseconds: Long): String {
     val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+
+data class GeminiEmotion(val label: String, val style: String) {
+    companion object {
+        val NEUTRAL = GeminiEmotion("Neutral", "natural, clear narration")
+        val ANGRY = GeminiEmotion("Angry", "angry, forceful delivery")
+        val LAUGHING = GeminiEmotion("Laughing", "laughing warmly and playfully")
+        val CRYING = GeminiEmotion("Crying", "crying softly with a trembling voice")
+        val PROUD = GeminiEmotion("Proud", "proud, confident delivery")
+        val options = listOf(NEUTRAL, ANGRY, LAUGHING, CRYING, PROUD)
+    }
+}
+
+data class GeminiVoiceProfile(
+    val label: String,
+    val voiceName: String,
+    val gender: String,
+    val age: String,
+    val emotion: GeminiEmotion = GeminiEmotion.NEUTRAL
+) {
+    val style: String
+        get() = "$gender $age voice, ${emotion.style}, speak Burmese clearly"
+
+    companion object {
+        val FEMALE_CHILD = GeminiVoiceProfile("Female · Child", "Leda", "female", "child")
+        val MALE_CHILD = GeminiVoiceProfile("Male · Child", "Puck", "male", "child")
+        val FEMALE_MIDDLE = GeminiVoiceProfile("Female · Middle-aged", "Kore", "female", "middle-aged")
+        val MALE_MIDDLE = GeminiVoiceProfile("Male · Middle-aged", "Charon", "male", "middle-aged")
+        val FEMALE_ELDERLY = GeminiVoiceProfile("Female · Elderly", "Gacrux", "female", "elderly")
+        val MALE_ELDERLY = GeminiVoiceProfile("Male · Elderly", "Algenib", "male", "elderly")
+        val options = listOf(FEMALE_CHILD, MALE_CHILD, FEMALE_MIDDLE, MALE_MIDDLE, FEMALE_ELDERLY, MALE_ELDERLY)
+    }
+}
+
+private object GeminiTtsClient {
+    suspend fun generate(context: Context, text: String, profile: GeminiVoiceProfile): Result<File> = withContext(Dispatchers.IO) {
+        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Add GEMINI_API_KEY to Gradle properties first"))
+        runCatching {
+            val request = JSONObject().apply {
+                put("contents", org.json.JSONArray().put(JSONObject().apply {
+                    put("role", "user")
+                    put("parts", org.json.JSONArray().put(JSONObject().apply {
+                        put("text", text)
+                        put("speech_metadata", JSONObject().put("style", profile.style))
+                    }))
+                }))
+                put("generationConfig", JSONObject().apply {
+                    put("responseModalities", org.json.JSONArray().put("AUDIO"))
+                    put("speechConfig", JSONObject().apply {
+                        put("voiceConfig", JSONObject().apply {
+                            put("prebuiltVoiceConfig", JSONObject().put("voiceName", profile.voiceName))
+                        })
+                    })
+                })
+            }
+            val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
+                requestMethod = "POST"
+                connectTimeout = 30_000
+                readTimeout = 120_000
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+            }
+            connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
+            val responseCode = connection.responseCode
+            val responseText = (if (responseCode in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
+            if (responseCode !in 200..299) error("Gemini API $responseCode: $responseText")
+            val parts = JSONObject(responseText).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
+            var audioData: String? = null
+            for (index in 0 until parts.length()) {
+                val inline = parts.getJSONObject(index).optJSONObject("inlineData")
+                if (inline != null) { audioData = inline.optString("data"); break }
+            }
+            val bytes = Base64.decode(audioData ?: error("Gemini returned no audio"), Base64.DEFAULT)
+            File(context.cacheDir, "gemini_voice_${System.currentTimeMillis()}.wav").apply { writeBytes(bytes) }
+        }
+    }
 }

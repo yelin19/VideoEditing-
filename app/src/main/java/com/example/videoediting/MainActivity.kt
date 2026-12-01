@@ -86,6 +86,7 @@ import androidx.media3.transformer.Transformer
 import androidx.media3.transformer.VideoEncoderSettings
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.ui.PlayerView
+import androidx.media3.ui.AspectRatioFrameLayout
 import java.io.File
 import java.io.FileOutputStream
 import java.nio.ByteBuffer
@@ -803,6 +804,7 @@ internal fun VideoPreview(
     replacementAudioVolume: Float,
     restartToZeroKey: Int,
     modifier: Modifier = Modifier,
+    fillVideo: Boolean = false,
     onPosition: (Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -871,6 +873,7 @@ internal fun VideoPreview(
         factory = { ctx ->
             (LayoutInflater.from(ctx).inflate(R.layout.preview_player, android.widget.FrameLayout(ctx), false) as PlayerView).apply {
                 this.player = player
+                resizeMode = if (fillVideo) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
                 scaleX = 1f
                 scaleY = 1f
                 applyVideoTextureTransform(this, mirror, zoom)
@@ -879,6 +882,7 @@ internal fun VideoPreview(
         },
         update = { view ->
             view.player = player
+            view.resizeMode = if (fillVideo) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
             view.scaleX = 1f
             view.scaleY = 1f
             applyVideoTextureTransform(view, mirror, zoom)
