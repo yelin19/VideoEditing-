@@ -302,11 +302,13 @@ private fun formatDubbingTime(milliseconds: Long): String {
 data class GeminiEmotion(val label: String, val style: String) {
     companion object {
         val NEUTRAL = GeminiEmotion("Neutral", "natural, clear narration")
+        val IRRITATED = GeminiEmotion("Irritated", "irritated and annoyed delivery")
         val ANGRY = GeminiEmotion("Angry", "angry, forceful delivery")
         val LAUGHING = GeminiEmotion("Laughing", "laughing warmly and playfully")
         val CRYING = GeminiEmotion("Crying", "crying softly with a trembling voice")
+        val ARROGANT = GeminiEmotion("Arrogant", "arrogant, haughty delivery")
         val PROUD = GeminiEmotion("Proud", "proud, confident delivery")
-        val options = listOf(NEUTRAL, ANGRY, LAUGHING, CRYING, PROUD)
+        val options = listOf(NEUTRAL, IRRITATED, ANGRY, LAUGHING, CRYING, ARROGANT, PROUD)
     }
 }
 
