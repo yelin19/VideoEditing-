@@ -192,6 +192,7 @@ private fun EditorScreen() {
     var naraDownloading by remember { mutableStateOf(false) }
     var naraDownloadProgress by remember { mutableFloatStateOf(0f) }
     var naraTranscribing by remember { mutableStateOf(false) }
+    var showDubbingScreen by remember { mutableStateOf(false) }
     var previewCanvasWidthPx by remember { mutableFloatStateOf(0f) }
     var previewPositionMs by remember { mutableLongStateOf(0L) }
     var message by remember { mutableStateOf<String?>(null) }
@@ -246,7 +247,9 @@ private fun EditorScreen() {
                 Text("VIDEO STUDIO", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Make it yours.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             }
-            Text("Preview stays visible", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            OutlinedButton(onClick = { showDubbingScreen = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+                Text("AI Dubbing", color = Color.White, fontSize = 11.sp)
+            }
         }
         Spacer(Modifier.height(4.dp))
         BoxWithConstraints(Modifier.fillMaxWidth().weight(1.05f)) {
@@ -615,6 +618,15 @@ private fun EditorScreen() {
         Spacer(Modifier.height(24.dp))
         }
     }
+    if (showDubbingScreen) {
+        DubbingScreen(
+            videoUri = videoUri,
+            audioUri = audioUri,
+            initialCues = subtitleCues,
+            onCuesChange = { cues -> subtitleCues = cues; subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" } },
+            onBack = { showDubbingScreen = false }
+        )
+    }
     message?.let { text -> AlertDialog(onDismissRequest = { message = null }, confirmButton = { TextButton(onClick = { message = null }) { Text("အိုကေ") } }, title = { Text(if (text.startsWith("Video exported")) "Export complete" else "အသိပေးချက်") }, text = { Text(text) } ) }
     if (showSavePresetDialog) AlertDialog(
         onDismissRequest = { showSavePresetDialog = false },
@@ -780,7 +792,7 @@ private fun DraggableLogo(
 }
 
 @Composable
-private fun VideoPreview(
+internal fun VideoPreview(
     uri: Uri,
     replacementAudioUri: Uri?,
     mirror: Boolean,
