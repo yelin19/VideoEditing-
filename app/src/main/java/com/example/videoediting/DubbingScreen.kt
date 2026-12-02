@@ -32,6 +32,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
@@ -260,7 +261,7 @@ internal fun DubbingScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF11141D))) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)).verticalScroll(rememberScrollState())) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
                 if (recordingIndex >= 0) stopRecording()
@@ -276,7 +277,7 @@ internal fun DubbingScreen(
             }) { Text("Done", color = Color.White) }
         }
 
-        Column(Modifier.padding(horizontal = 12.dp).weight(1.18f)) {
+        Column(Modifier.padding(horizontal = 12.dp)) {
             Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
                 if (videoUri != null) {
                     VideoPreview(
@@ -332,7 +333,7 @@ internal fun DubbingScreen(
         }
 
         if (cues.isEmpty()) {
-            Column(Modifier.fillMaxWidth().weight(1f).padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
+            Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
                 Icon(Icons.Default.GraphicEq, null, tint = Violet, modifier = Modifier.size(42.dp))
                 Spacer(Modifier.height(10.dp))
                 Text("Generate or import subtitles first", color = Color.White, fontWeight = FontWeight.Bold)
@@ -414,8 +415,11 @@ private fun VoiceAlignmentTimeline(
                         onDragStart = { offset ->
                             val lane = (offset.y / laneHeightPx).toInt().coerceIn(0, 1)
                             draggingIndex = cues.indices.firstOrNull { index ->
-                                index % 2 == lane && voicePaths[index]?.let { File(it).isFile } == true &&
-                                    kotlin.math.abs((cues[index].startMs + (voiceOffsets[index] ?: 0L)).toFloat() / total * timelineWidthPx - offset.x) < 44f
+                                if (index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
+                                val timingOffset = voiceOffsets[index] ?: 0L
+                                val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
+                                val clipRight = (cues[index].endMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
+                                offset.x in (clipLeft - 12f)..(clipRight + 12f)
                             } ?: -1
                         },
                         onDrag = { change, dragAmount ->
@@ -447,7 +451,7 @@ private fun VoiceAlignmentTimeline(
                 }
             }
         }
-        Text("Tap to seek · drag voice clips to correct timing · video preview stays fixed", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in V1/V2." else "Tap to seek · drag any voice clip left/right to correct timing · video preview stays fixed", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
