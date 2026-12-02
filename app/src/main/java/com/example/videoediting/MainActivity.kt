@@ -16,6 +16,7 @@ import android.graphics.Typeface
 import android.net.Uri
 import android.os.Bundle
 import android.provider.MediaStore
+import android.media.MediaMetadataRetriever
 import android.view.LayoutInflater
 import android.view.TextureView
 import android.widget.ImageView
@@ -159,34 +160,38 @@ private fun EditorScreen() {
     val bundledLogo = remember(context) { runCatching { copyBundledLogo(context) }.getOrNull() }
     val activeLogo = savedLogo ?: bundledLogo
     var editingPresets by remember { mutableStateOf(loadEditingPresets(prefs)) }
+    val savedDraftSubtitleScript = remember { prefs.getString("draft_subtitle_script", "") ?: "" }
     var selectedPresetName by remember { mutableStateOf<String?>(null) }
     var presetMenuExpanded by remember { mutableStateOf(false) }
     var showSavePresetDialog by remember { mutableStateOf(false) }
     var presetNameInput by remember { mutableStateOf("") }
-    var videoUri by remember { mutableStateOf<Uri?>(null) }
-    var audioUri by remember { mutableStateOf<Uri?>(null) }
-    var mirror by remember { mutableStateOf(false) }
-    var zoom by remember { mutableFloatStateOf(1.08f) }
-    var warmEnabled by remember { mutableStateOf(true) }
-    var warmAmount by remember { mutableFloatStateOf(.30f) }
-    var muteOriginal by remember { mutableStateOf(true) }
-    var videoAudioVolume by remember { mutableFloatStateOf(.8f) }
-    var replacementAudioEnabled by remember { mutableStateOf(true) }
-    var replacementAudioVolume by remember { mutableFloatStateOf(.9f) }
-    var blurEnabled by remember { mutableStateOf(true) }
-    var blurRect by remember { mutableStateOf(BlurRect()) }
-    var blurStrength by remember { mutableFloatStateOf(.92f) }
+    var videoUri by remember { mutableStateOf(prefs.getString("draft_video_uri", null)?.let(Uri::parse)) }
+    var audioUri by remember { mutableStateOf(prefs.getString("draft_audio_uri", null)?.let(Uri::parse)) }
+    var mirror by remember { mutableStateOf(prefs.getBoolean("draft_mirror", false)) }
+    var zoom by remember { mutableFloatStateOf(prefs.getFloat("draft_zoom", 1.08f)) }
+    var warmEnabled by remember { mutableStateOf(prefs.getBoolean("draft_warm_enabled", true)) }
+    var warmAmount by remember { mutableFloatStateOf(prefs.getFloat("draft_warm_amount", .30f)) }
+    var muteOriginal by remember { mutableStateOf(prefs.getBoolean("draft_mute_original", true)) }
+    var videoAudioVolume by remember { mutableFloatStateOf(prefs.getFloat("draft_video_volume", .8f)) }
+    var replacementAudioEnabled by remember { mutableStateOf(prefs.getBoolean("draft_audio_enabled", true)) }
+    var replacementAudioVolume by remember { mutableFloatStateOf(prefs.getFloat("draft_audio_volume", .9f)) }
+    var blurEnabled by remember { mutableStateOf(prefs.getBoolean("draft_blur_enabled", true)) }
+    var blurRect by remember { mutableStateOf(BlurRect(
+        prefs.getFloat("draft_blur_x", .22f), prefs.getFloat("draft_blur_y", .70f),
+        prefs.getFloat("draft_blur_w", .56f), prefs.getFloat("draft_blur_h", .11f)
+    )) }
+    var blurStrength by remember { mutableFloatStateOf(prefs.getFloat("draft_blur_strength", .92f)) }
     var logoPosition by remember { mutableStateOf(LogoPosition(prefs.getFloat("logo_x", .86f), prefs.getFloat("logo_y", .92f))) }
     var logoScale by remember { mutableFloatStateOf(prefs.getFloat("logo_scale", 1f).coerceIn(.4f, 2.2f)) }
     var borderColorHex by remember { mutableStateOf(prefs.getString("border_color", "#9C7BFF") ?: "#9C7BFF") }
-    var scrollingCaption by remember { mutableStateOf(prefs.getString("scrolling_caption", "") ?: "") }
-    var subtitleCues by remember { mutableStateOf<List<SubtitleCue>>(emptyList()) }
-    var subtitleScript by remember { mutableStateOf("") }
-    var subtitleOffsetMs by remember { mutableFloatStateOf(0f) }
-    var subtitleFontSp by remember { mutableFloatStateOf(12f) }
-    var subtitleColorHex by remember { mutableStateOf(prefs.getString("subtitle_color", "#FFFFFF") ?: "#FFFFFF") }
-    var subtitlePositionX by remember { mutableFloatStateOf(.5f) }
-    var subtitlePositionY by remember { mutableFloatStateOf(.83f) }
+    var scrollingCaption by remember { mutableStateOf(prefs.getString("draft_scrolling_caption", prefs.getString("scrolling_caption", "")) ?: "") }
+    var subtitleCues by remember { mutableStateOf(if (savedDraftSubtitleScript.isBlank()) emptyList() else runCatching { parseSubtitleScript(savedDraftSubtitleScript) }.getOrDefault(emptyList())) }
+    var subtitleScript by remember { mutableStateOf(savedDraftSubtitleScript) }
+    var subtitleOffsetMs by remember { mutableFloatStateOf(prefs.getFloat("draft_subtitle_offset", 0f)) }
+    var subtitleFontSp by remember { mutableFloatStateOf(prefs.getFloat("draft_subtitle_font", 12f)) }
+    var subtitleColorHex by remember { mutableStateOf(prefs.getString("draft_subtitle_color", prefs.getString("subtitle_color", "#FFFFFF")) ?: "#FFFFFF") }
+    var subtitlePositionX by remember { mutableFloatStateOf(prefs.getFloat("draft_subtitle_x", .5f)) }
+    var subtitlePositionY by remember { mutableFloatStateOf(prefs.getFloat("draft_subtitle_y", .83f)) }
     var subtitlePreviewRestartKey by remember { mutableIntStateOf(0) }
     val naraSar = remember(context) { NaraSarTranscriber(context) }
     var naraModelReady by remember { mutableStateOf(naraSar.isModelInstalled()) }
@@ -213,10 +218,14 @@ private fun EditorScreen() {
             }
             .onFailure { message = it.message ?: "Couldn't save that image. Choose a PNG, JPG, or GIF." }
     }
-    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
-        if (uri != null) { videoUri = uri; previewPositionMs = 0L; subtitlePreviewRestartKey++ }
+    val videoPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
+            videoUri = uri; previewPositionMs = 0L; subtitlePreviewRestartKey++
+        }
     }
     val audioPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) runCatching { context.contentResolver.takePersistableUriPermission(uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION) }
         audioUri = uri
         if (uri != null) replacementAudioEnabled = true
     }
@@ -240,6 +249,27 @@ private fun EditorScreen() {
             }
             delay(500)
         }
+    }
+
+    LaunchedEffect(videoUri, audioUri, mirror, zoom, warmEnabled, warmAmount, muteOriginal, videoAudioVolume,
+        replacementAudioEnabled, replacementAudioVolume, blurEnabled, blurRect, blurStrength, scrollingCaption,
+        subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY) {
+        prefs.edit()
+            .putString("draft_video_uri", videoUri?.toString())
+            .putString("draft_audio_uri", audioUri?.toString())
+            .putBoolean("draft_mirror", mirror).putFloat("draft_zoom", zoom)
+            .putBoolean("draft_warm_enabled", warmEnabled).putFloat("draft_warm_amount", warmAmount)
+            .putBoolean("draft_mute_original", muteOriginal).putFloat("draft_video_volume", videoAudioVolume)
+            .putBoolean("draft_audio_enabled", replacementAudioEnabled).putFloat("draft_audio_volume", replacementAudioVolume)
+            .putBoolean("draft_blur_enabled", blurEnabled)
+            .putFloat("draft_blur_x", blurRect.x).putFloat("draft_blur_y", blurRect.y)
+            .putFloat("draft_blur_w", blurRect.w).putFloat("draft_blur_h", blurRect.h)
+            .putFloat("draft_blur_strength", blurStrength)
+            .putString("draft_scrolling_caption", scrollingCaption)
+            .putString("draft_subtitle_script", subtitleScript).putFloat("draft_subtitle_offset", subtitleOffsetMs)
+            .putFloat("draft_subtitle_font", subtitleFontSp).putString("draft_subtitle_color", subtitleColorHex)
+            .putFloat("draft_subtitle_x", subtitlePositionX).putFloat("draft_subtitle_y", subtitlePositionY)
+            .apply()
     }
 
     Column(Modifier.fillMaxSize().background(Background).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -294,7 +324,7 @@ private fun EditorScreen() {
             }
         }
         Spacer(Modifier.height(5.dp))
-        Button(onClick = { videoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.VideoOnly)) }, modifier = Modifier.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(13.dp)) {
+        Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(13.dp)) {
             Icon(Icons.Default.Movie, null); Spacer(Modifier.width(8.dp)); Text(if (videoUri == null) "Choose a video" else "Change video", fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))
@@ -579,11 +609,19 @@ private fun EditorScreen() {
                         .setEffects(Effects(if (muteOriginal) emptyList() else listOf(GainAudioProcessor(videoAudioVolume)), outputEffects)).build()
                     val videoSequence = EditedMediaItemSequence.Builder(videoEdited).build()
                     val composition = if (audioUri != null && replacementAudioEnabled) {
-                        val audioEdited = EditedMediaItem.Builder(MediaItem.fromUri(audioUri!!))
+                        val videoDurationMs = mediaDurationMs(context, source)
+                        val audioDurationMs = mediaDurationMs(context, audioUri!!)
+                        val audioItem = if (videoDurationMs > 0L && audioDurationMs > videoDurationMs) {
+                            MediaItem.Builder().setUri(audioUri!!).setClippingConfiguration(
+                                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(0L).setEndPositionMs(videoDurationMs).build()
+                            ).build()
+                        } else MediaItem.fromUri(audioUri!!)
+                        val audioEdited = EditedMediaItem.Builder(audioItem)
                             .setRemoveVideo(true)
                             .setEffects(Effects(listOf(GainAudioProcessor(replacementAudioVolume)), emptyList()))
                             .build()
-                        Composition.Builder(videoSequence, EditedMediaItemSequence.Builder(audioEdited).setIsLooping(true).build()).build()
+                        val shouldLoopAudio = videoDurationMs > 0L && audioDurationMs in 1 until videoDurationMs
+                        Composition.Builder(videoSequence, EditedMediaItemSequence.Builder(audioEdited).setIsLooping(shouldLoopAudio).build()).build()
                     } else Composition.Builder(videoSequence).build()
                     progress = 0f
                     exporting = true
@@ -1254,6 +1292,18 @@ private fun saveToGallery(context: Context, source: File): Uri {
     } catch (error: Throwable) {
         context.contentResolver.delete(uri, null, null)
         throw error
+    }
+}
+
+private fun mediaDurationMs(context: Context, uri: Uri): Long {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.coerceAtLeast(0L) ?: 0L
+    } catch (_: Exception) {
+        0L
+    } finally {
+        runCatching { retriever.release() }
     }
 }
 
