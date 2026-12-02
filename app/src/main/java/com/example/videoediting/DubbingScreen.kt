@@ -43,6 +43,8 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -64,6 +66,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.content.Context
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -99,6 +103,10 @@ internal fun DubbingScreen(
     var generatedIndex by remember { mutableIntStateOf(-1) }
     var generatingIndex by remember { mutableIntStateOf(-1) }
     var generationMessage by remember { mutableStateOf<String?>(null) }
+    val generatedFiles = remember { mutableStateMapOf<Int, File>() }
+    var playingIndex by remember { mutableIntStateOf(-1) }
+    var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
+    DisposableEffect(Unit) { onDispose { activePlayer?.release() } }
     val cardListState = rememberLazyListState()
     val scope = rememberCoroutineScope()
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
@@ -166,6 +174,8 @@ internal fun DubbingScreen(
                 cues = cues,
                 activeIndex = activeIndex,
                 generatedIndex = generatedIndex,
+                generatedFiles = generatedFiles,
+                playingIndex = playingIndex,
                 listState = cardListState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 onTextChange = { index, text ->
@@ -173,13 +183,30 @@ internal fun DubbingScreen(
                     onCuesChange(cues)
                 },
                 onSeek = { positionMs = it },
+                onPlayStop = { index ->
+                    if (playingIndex == index) {
+                        activePlayer?.stop(); activePlayer?.release(); activePlayer = null; playingIndex = -1
+                    } else {
+                        runCatching {
+                            activePlayer?.stop(); activePlayer?.release()
+                            val file = generatedFiles[index] ?: error("Generate this subtitle voice first")
+                            activePlayer = MediaPlayer().apply {
+                                setDataSource(file.absolutePath)
+                                setOnCompletionListener { playingIndex = -1; release(); activePlayer = null }
+                                prepare(); start()
+                            }
+                            playingIndex = index
+                        }.onFailure { generationMessage = it.message ?: "Could not play generated voice" }
+                    }
+                },
                 onGenerate = { index, profile ->
                     generatingIndex = index
                     generationMessage = "Creating ${profile.label} voice with Gemini…"
                     scope.launch {
                         val result = GeminiTtsClient.generate(context, cues[index].text, profile, geminiApiKey)
                         generatingIndex = -1
-                        result.onSuccess {
+                        result.onSuccess { file ->
+                            generatedFiles[index] = file
                             generatedIndex = index
                             generationMessage = "Gemini voice ready · ${profile.label}"
                         }.onFailure {
@@ -262,15 +289,18 @@ private fun SubtitleVoiceCards(
     cues: List<SubtitleCue>,
     activeIndex: Int,
     generatedIndex: Int,
+    generatedFiles: Map<Int, File>,
+    playingIndex: Int,
     listState: LazyListState,
     modifier: Modifier,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
+    onPlayStop: (Int) -> Unit,
     onGenerate: (Int, GeminiVoiceProfile) -> Unit
 ) {
     LazyColumn(state = listState, modifier = modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
         itemsIndexed(cues, key = { index, cue -> "${cue.startMs}-$index" }) { index, cue ->
-            SubtitleVoiceCard(cue, index, index == activeIndex, index == generatedIndex, onTextChange, onSeek, onGenerate)
+            SubtitleVoiceCard(cue, index, index == activeIndex, generatedFiles[index], index == playingIndex, onTextChange, onSeek, onPlayStop, onGenerate)
         }
     }
 }
@@ -280,9 +310,11 @@ private fun SubtitleVoiceCard(
     cue: SubtitleCue,
     index: Int,
     active: Boolean,
-    generated: Boolean,
+    generatedFile: File?,
+    playing: Boolean,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
+    onPlayStop: (Int) -> Unit,
     onGenerate: (Int, GeminiVoiceProfile) -> Unit
 ) {
     var voiceMenu by remember { mutableStateOf(false) }
@@ -292,9 +324,20 @@ private fun SubtitleVoiceCard(
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(DubbingCard).border(if (active) 2.dp else 1.dp, if (active) Cyan else Color(0xFF3B4255), RoundedCornerShape(17.dp)).clickable { onSeek(cue.startMs) }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${formatDubbingTime(cue.startMs)} – ${formatDubbingTime(cue.endMs)}", color = if (active) Cyan else Color(0xFFA8AFC0), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            Icon(if (generated) Icons.Default.Stop else Icons.Default.GraphicEq, null, tint = if (generated) Cyan else Color(0xFFB3B9CB), modifier = Modifier.size(19.dp))
+            if (generatedFile != null) {
+                IconButton(onClick = { onPlayStop(index) }, modifier = Modifier.size(34.dp)) {
+                    Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "Play or stop voice", tint = Cyan, modifier = Modifier.size(18.dp))
+                }
+            } else Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFB3B9CB), modifier = Modifier.size(19.dp))
         }
         OutlinedTextField(value = cue.text, onValueChange = { onTextChange(index, it) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp), maxLines = 3, label = { Text("Subtitle text") })
+        generatedFile?.let { file ->
+            val duration = remember(file.absolutePath) { audioDurationMs(file) }
+            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
+                AudioWaveform(Modifier.weight(1f).height(24.dp), playing)
+                Text(formatDubbingTime(duration), color = Cyan, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp))
+            }
+        }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.weight(1f)) {
@@ -317,13 +360,30 @@ private fun SubtitleVoiceCard(
                     }
                 }
             }
-            Button(onClick = { onGenerate(index, voice.copy(emotion = emotion)) }, modifier = Modifier.widthIn(min = 118.dp).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generated) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
-                Icon(if (generated) Icons.Default.Stop else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
+            Button(onClick = { onGenerate(index, voice.copy(emotion = emotion)) }, modifier = Modifier.widthIn(min = 118.dp).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generatedFile != null) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
+                Icon(if (generatedFile != null) Icons.Default.GraphicEq else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generated) "Voice ready" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(if (generatedFile != null) "Voice ready" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
+}
+
+@Composable
+private fun AudioWaveform(modifier: Modifier, playing: Boolean) {
+    Canvas(modifier) {
+        val center = size.height / 2f
+        for (bar in 0 until 34) {
+            val height = (3f + abs(sin((bar + 2) * 1.7)).toFloat() * (size.height * .38f)) * if (playing) 1.15f else .8f
+            drawLine(if (playing) Cyan else Color(0xFF74E8FF), androidx.compose.ui.geometry.Offset(bar * size.width / 34f, center - height), androidx.compose.ui.geometry.Offset(bar * size.width / 34f, center + height), 1.7f, StrokeCap.Round)
+        }
+    }
+}
+
+private fun audioDurationMs(file: File): Long {
+    val retriever = MediaMetadataRetriever()
+    return try { retriever.setDataSource(file.absolutePath); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
+    catch (_: Exception) { 0L } finally { runCatching { retriever.release() } }
 }
 
 private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
