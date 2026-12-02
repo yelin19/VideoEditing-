@@ -7,15 +7,13 @@ plugins {
 android {
     namespace = "com.example.videoediting"
     compileSdk = 35
-    buildFeatures { buildConfig = true; compose = true }
+    buildFeatures { compose = true }
     defaultConfig {
         applicationId = "com.example.videoediting"
         minSdk = 29
         targetSdk = 35
         versionCode = 1
         versionName = "1.0"
-        val configuredGeminiKey = providers.gradleProperty("GEMINI_API_KEY").orElse(providers.environmentVariable("GEMINI_API_KEY")).getOrElse("")
-        buildConfigField("String", "GEMINI_API_KEY", "\"${configuredGeminiKey.replace("\\", "\\\\").replace("\"", "\\\"")}\"")
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

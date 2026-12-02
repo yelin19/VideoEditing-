@@ -1,9 +1,18 @@
 package com.example.videoediting
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.media.MediaMetadataRetriever
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import android.net.Uri
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -28,54 +37,42 @@ import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RecordVoiceOver
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
-import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.text.input.PasswordVisualTransformation
-import android.content.Context
-import android.media.MediaMetadataRetriever
-import android.media.MediaPlayer
-import android.util.Base64
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
-import org.json.JSONObject
+import androidx.core.content.ContextCompat
+import kotlinx.coroutines.delay
 import java.io.File
-import java.net.HttpURLConnection
-import java.net.URL
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -87,62 +84,205 @@ private val Violet = Color(0xFFB887FF)
 
 @Composable
 internal fun DubbingScreen(
-    videoUri: android.net.Uri?,
-    audioUri: android.net.Uri?,
+    videoUri: Uri?,
     initialCues: List<SubtitleCue>,
+    initialVoiceTracks: Map<Int, String>,
     onCuesChange: (List<SubtitleCue>) -> Unit,
+    onVoiceTracksChange: (Map<Int, String>) -> Unit,
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
-    val prefs = remember { context.getSharedPreferences("video_editing", Context.MODE_PRIVATE) }
-    var geminiApiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", BuildConfig.GEMINI_API_KEY) ?: "") }
-    var apiKeyDraft by remember { mutableStateOf(geminiApiKey) }
-    var showApiKeyDialog by remember { mutableStateOf(false) }
     var cues by remember(initialCues) { mutableStateOf(initialCues) }
-    var positionMs by remember { mutableStateOf(0L) }
-    var generatedIndex by remember { mutableIntStateOf(-1) }
-    var generatingIndex by remember { mutableIntStateOf(-1) }
-    var generationMessage by remember { mutableStateOf<String?>(null) }
-    val generatedFiles = remember { mutableStateMapOf<Int, File>() }
+    val voicePaths = remember(initialVoiceTracks) {
+        mutableStateMapOf<Int, String>().apply {
+            initialVoiceTracks
+                .filter { (_, path) -> File(path).isFile && File(path).length() > 0L }
+                .forEach { (index, path) -> put(index, path) }
+        }
+    }
+    var positionMs by remember { mutableLongStateOf(0L) }
     var playingIndex by remember { mutableIntStateOf(-1) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    DisposableEffect(Unit) { onDispose { activePlayer?.release() } }
+    val recorderHolder = remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordingIndex by remember { mutableIntStateOf(-1) }
+    var recordingPath by remember { mutableStateOf<String?>(null) }
+    var recordingStartedAt by remember { mutableLongStateOf(0L) }
+    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
+    var pendingRecordIndex by remember { mutableStateOf<Int?>(null) }
+    var screenMessage by remember { mutableStateOf<String?>(null) }
     val cardListState = rememberLazyListState()
-    val scope = rememberCoroutineScope()
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
+    val latestActivePlayer = rememberUpdatedState(activePlayer)
+    val latestRecorder = rememberUpdatedState(recorderHolder.value)
 
-    fun invalidateGeneratedAudio(index: Int) {
-        generatedFiles.remove(index)
-        if (playingIndex == index) {
-            activePlayer?.stop()
-            activePlayer?.release()
-            activePlayer = null
-            playingIndex = -1
+    fun publishVoicePaths() {
+        onVoiceTracksChange(voicePaths.toMap())
+    }
+
+    fun stopVoicePreview() {
+        activePlayer?.runCatching { stop() }
+        activePlayer?.release()
+        activePlayer = null
+        playingIndex = -1
+    }
+
+    fun startVoicePreview(index: Int) {
+        val path = voicePaths[index]?.let(::File)
+        if (path == null || !path.isFile) {
+            voicePaths.remove(index)
+            publishVoicePaths()
+            screenMessage = "ဒီ subtitle အတွက် အသံဖိုင် မတွေ့ပါ။ ပြန်သွင်းပါ။"
+            return
         }
-        if (generatedIndex == index) generatedIndex = -1
+        runCatching {
+            stopVoicePreview()
+            activePlayer = MediaPlayer().apply {
+                setDataSource(path.absolutePath)
+                setOnCompletionListener {
+                    playingIndex = -1
+                    release()
+                    if (activePlayer === this) activePlayer = null
+                }
+                prepare()
+                start()
+            }
+            playingIndex = index
+            positionMs = cues.getOrNull(index)?.startMs ?: positionMs
+        }.onFailure { screenMessage = it.message ?: "အသံဖိုင်ကို ပြန်ဖွင့်၍မရပါ။" }
+    }
+
+    fun stopRecording() {
+        val index = recordingIndex
+        val path = recordingPath?.let(::File)
+        val recorder = recorderHolder.value
+        recordingIndex = -1
+        recordingPath = null
+        recordingStartedAt = 0L
+        recordingElapsedMs = 0L
+        recorderHolder.value = null
+        if (recorder == null || index < 0 || path == null) return
+        runCatching { recorder.stop() }
+            .onSuccess {
+                recorder.release()
+                if (path.isFile && path.length() > 0L) {
+                    voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
+                    voicePaths[index] = path.absolutePath
+                    publishVoicePaths()
+                    screenMessage = "Subtitle ${index + 1} အသံကို သိမ်းပြီးပါပြီ။"
+                } else {
+                    path.delete()
+                    screenMessage = "အသံမရရှိပါ။ ထပ်မံ record လုပ်ပါ။"
+                }
+            }
+            .onFailure {
+                recorder.release()
+                path.delete()
+                screenMessage = it.message ?: "အသံသွင်းခြင်း မအောင်မြင်ပါ။"
+            }
+    }
+
+    fun beginRecording(index: Int) {
+        val cue = cues.getOrNull(index) ?: return
+        stopVoicePreview()
+        if (recordingIndex >= 0) stopRecording()
+        val directory = File(context.filesDir, "subtitle-voices").apply { mkdirs() }
+        val output = File(directory, "cue_${index}_${System.currentTimeMillis()}.m4a")
+        runCatching {
+            MediaRecorder().apply {
+                setAudioSource(MediaRecorder.AudioSource.MIC)
+                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+                setAudioSamplingRate(44_100)
+                setAudioEncodingBitRate(128_000)
+                setOutputFile(output.absolutePath)
+                prepare()
+                start()
+            }
+        }.onSuccess { recorder ->
+            recorderHolder.value = recorder
+            recordingIndex = index
+            recordingPath = output.absolutePath
+            recordingStartedAt = System.currentTimeMillis()
+            recordingElapsedMs = 0L
+            positionMs = cue.startMs
+            screenMessage = "Subtitle ${index + 1} ကို ပြောပြီး Stop ကိုနှိပ်ပါ။"
+        }.onFailure {
+            output.delete()
+            screenMessage = it.message ?: "Microphone ကို အသုံးပြု၍မရပါ။"
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        val index = pendingRecordIndex
+        pendingRecordIndex = null
+        if (granted && index != null) beginRecording(index)
+        else if (!granted) screenMessage = "အသံသွင်းရန် Microphone permission လိုအပ်ပါသည်။"
+    }
+
+    fun requestOrBeginRecording(index: Int) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+            beginRecording(index)
+        } else {
+            pendingRecordIndex = index
+            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(recordingIndex, recordingStartedAt) {
+        while (recordingIndex >= 0) {
+            recordingElapsedMs = (System.currentTimeMillis() - recordingStartedAt).coerceAtLeast(0L)
+            delay(200)
+        }
     }
 
     LaunchedEffect(activeIndex, cues.size) {
         if (cues.isNotEmpty() && activeIndex in cues.indices) cardListState.animateScrollToItem(activeIndex)
     }
 
+    DisposableEffect(Unit) {
+        onDispose {
+            latestActivePlayer.value?.runCatching { stop() }
+            latestActivePlayer.value?.release()
+            latestRecorder.value?.runCatching { stop() }
+            latestRecorder.value?.release()
+        }
+    }
+
     Column(Modifier.fillMaxSize().background(Color(0xFF11141D))) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = onBack) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+            IconButton(onClick = {
+                if (recordingIndex >= 0) stopRecording()
+                onBack()
+            }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
             Column(Modifier.weight(1f)) {
-                Text("AI VIDEO DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
+                Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
-            IconButton(onClick = { apiKeyDraft = geminiApiKey; showApiKeyDialog = true }) {
-                Icon(Icons.Default.Settings, "Gemini API key", tint = if (geminiApiKey.isBlank()) Color(0xFFFFB86B) else Color.White)
-            }
-            TextButton(onClick = { }) { Text("Export", color = Color.White) }
+            TextButton(onClick = {
+                screenMessage = if (voicePaths.isEmpty()) "Subtitle တစ်ခုချင်းစီကို Record လုပ်ပြီးနောက် main editor မှ Export လုပ်ပါ။"
+                else "${voicePaths.size} ခုသော ကိုယ်တိုင်သွင်းထားသည့်အသံများကို main editor မှ Export လုပ်နိုင်ပါပြီ။"
+            }) { Text("Done", color = Color.White) }
         }
 
         Column(Modifier.padding(horizontal = 12.dp).weight(1.18f)) {
             Box(Modifier.fillMaxWidth().height(250.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
                 if (videoUri != null) {
-                    VideoPreview(videoUri, audioUri, false, 1f, false, 1f, true, 1f, 0, Modifier.fillMaxSize(), fillVideo = true, onPosition = { positionMs = it })
+                    VideoPreview(
+                        uri = videoUri,
+                        replacementAudioUri = null,
+                        mirror = false,
+                        zoom = 1f,
+                        muteVideoAudio = true,
+                        videoAudioVolume = 0f,
+                        replacementAudioEnabled = false,
+                        replacementAudioVolume = 0f,
+                        restartToZeroKey = 0,
+                        subtitleCues = cues,
+                        recordedVoiceTracks = voicePaths,
+                        modifier = Modifier.fillMaxSize(),
+                        fillVideo = true,
+                        onPosition = { positionMs = it }
+                    )
                     val cue = cues.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
                     if (cue != null) {
                         Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 22.dp).clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = .72f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
@@ -162,15 +302,16 @@ internal fun DubbingScreen(
                 Text(formatDubbingTime(cues.maxOfOrNull { it.endMs } ?: 0L), color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.width(54.dp))
             }
 
-            SyncedMiniTimeline(cues, positionMs, onSeek = { positionMs = it })
+            SyncedMiniTimeline(cues, positionMs, voicePaths, onSeek = { positionMs = it })
 
-            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().padding(top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.RecordVoiceOver, null, tint = Cyan, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(6.dp))
-                Text("SCRIPT & VOICEOVER EDITOR", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${cues.size} clips", color = Color(0xFF9299AE), fontSize = 10.sp)
+                Text("RECORD YOUR VOICE FOR EACH SUBTITLE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("${voicePaths.size}/${cues.size}", color = Color(0xFF9299AE), fontSize = 10.sp)
             }
-            generationMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
+            Text("Subtitle card တစ်ခုချင်းစီမှာ Record နှိပ်ပြီး ကိုယ်တိုင်အသံသွင်းပါ။ သွင်းပြီးသားအသံကို Play နဲ့ ပြန်နားထောင်နိုင်ပါတယ်။", color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp))
+            screenMessage?.let { Text(it, color = if (recordingIndex >= 0) Cyan else Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
         }
 
         if (cues.isEmpty()) {
@@ -178,98 +319,59 @@ internal fun DubbingScreen(
                 Icon(Icons.Default.GraphicEq, null, tint = Violet, modifier = Modifier.size(42.dp))
                 Spacer(Modifier.height(10.dp))
                 Text("Generate or import subtitles first", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Your timed subtitle and voice cards will appear here.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+                Text("Timed subtitle cards will appear here for manual voice recording.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         } else {
             SubtitleVoiceCards(
                 cues = cues,
                 activeIndex = activeIndex,
-                generatedIndex = generatedIndex,
-                generatedFiles = generatedFiles,
+                recordedFiles = voicePaths.mapValues { File(it.value) },
                 playingIndex = playingIndex,
+                recordingIndex = recordingIndex,
+                recordingElapsedMs = recordingElapsedMs,
                 listState = cardListState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 onTextChange = { index, text ->
-                    invalidateGeneratedAudio(index)
+                    stopVoicePreview()
+                    voicePaths.remove(index)?.let { File(it).delete() }
+                    publishVoicePaths()
                     cues = cues.toMutableList().also { it[index] = it[index].copy(text = text) }
                     onCuesChange(cues)
                 },
-                onVoiceSettingsChanged = { index -> invalidateGeneratedAudio(index) },
                 onSeek = { positionMs = it },
                 onPlayStop = { index ->
-                    if (playingIndex == index) {
-                        activePlayer?.stop(); activePlayer?.release(); activePlayer = null; playingIndex = -1
-                    } else {
-                        runCatching {
-                            activePlayer?.stop(); activePlayer?.release()
-                            val file = generatedFiles[index] ?: error("Generate this subtitle voice first")
-                            activePlayer = MediaPlayer().apply {
-                                setDataSource(file.absolutePath)
-                                setOnCompletionListener { playingIndex = -1; release(); activePlayer = null }
-                                prepare(); start()
-                            }
-                            playingIndex = index
-                        }.onFailure { generationMessage = it.message ?: "Could not play generated voice" }
+                    if (playingIndex == index) stopVoicePreview() else startVoicePreview(index)
+                },
+                onRecord = { index ->
+                    if (recordingIndex == index) stopRecording()
+                    else {
+                        if (recordingIndex >= 0) stopRecording()
+                        requestOrBeginRecording(index)
                     }
                 },
-                onGenerate = { index, profile ->
-                    generatingIndex = index
-                    generationMessage = "Creating ${profile.label} voice with Gemini…"
-                    scope.launch {
-                        val result = GeminiTtsClient.generate(context, cues[index].text, profile, geminiApiKey)
-                        generatingIndex = -1
-                        result.onSuccess { file ->
-                            generatedFiles[index] = file
-                            generatedIndex = index
-                            generationMessage = "Gemini voice ready · ${profile.label}"
-                        }.onFailure {
-                            generationMessage = it.message ?: "Gemini voice generation failed"
-                        }
-                        cardListState.animateScrollToItem(index)
-                    }
+                onRemove = { index ->
+                    if (recordingIndex == index) stopRecording()
+                    if (playingIndex == index) stopVoicePreview()
+                    voicePaths.remove(index)?.let { File(it).delete() }
+                    publishVoicePaths()
+                    screenMessage = "Subtitle ${index + 1} အသံကို ဖယ်ရှားပြီးပါပြီ။"
                 }
             )
         }
     }
-    if (showApiKeyDialog) {
-        AlertDialog(
-            onDismissRequest = { showApiKeyDialog = false },
-            title = { Text("Gemini API Key") },
-            text = {
-                Column {
-                    Text("Paste your Google Gemini API key to enable Generate Voice.", fontSize = 12.sp, color = Color(0xFFA7ACBC))
-                    Spacer(Modifier.height(10.dp))
-                    OutlinedTextField(
-                        value = apiKeyDraft,
-                        onValueChange = { apiKeyDraft = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true,
-                        label = { Text("API key") },
-                        visualTransformation = PasswordVisualTransformation()
-                    )
-                }
-            },
-            dismissButton = { TextButton(onClick = { showApiKeyDialog = false }) { Text("Cancel") } },
-            confirmButton = {
-                TextButton(onClick = {
-                    geminiApiKey = apiKeyDraft.trim()
-                    prefs.edit().putString("gemini_api_key", geminiApiKey).apply()
-                    generationMessage = if (geminiApiKey.isBlank()) "Gemini API key cleared" else "Gemini API key saved"
-                    showApiKeyDialog = false
-                }) { Text("Save") }
-            }
-        )
-    }
 }
 
 @Composable
-private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, onSeek: (Long) -> Unit) {
+private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, voicePaths: Map<Int, String>, onSeek: (Long) -> Unit) {
     val scroll = rememberScrollState()
+    val timelineWidthPx = with(LocalDensity.current) { 760.dp.toPx() }
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
     Column(Modifier.fillMaxWidth().padding(top = 8.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.width(45.dp).height(72.dp), contentAlignment = Alignment.CenterStart) { Text("WAVE", color = Color(0xFF7DDAFF), fontSize = 9.sp, fontWeight = FontWeight.Bold) }
-            Box(Modifier.width(760.dp).height(72.dp)) {
+            Box(Modifier.width(45.dp).height(72.dp), contentAlignment = Alignment.CenterStart) { Text("VOICE", color = Color(0xFF7DDAFF), fontSize = 9.sp, fontWeight = FontWeight.Bold) }
+            Box(Modifier.width(760.dp).height(72.dp).pointerInput(total) {
+                detectTapGestures { offset -> onSeek((offset.x / timelineWidthPx * total).toLong().coerceIn(0L, total)) }
+            }) {
                 val cursorX = 760f * positionMs.toFloat() / total
                 Canvas(Modifier.fillMaxSize()) {
                     drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, 22f), androidx.compose.ui.geometry.Size(size.width, 26f), CornerRadius(6f, 6f))
@@ -277,11 +379,12 @@ private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, onSeek
                         val left = size.width * cue.startMs / total
                         val right = (size.width * cue.endMs / total).coerceAtLeast(left + 18f)
                         val active = positionMs >= cue.startMs && positionMs < cue.endMs
-                        drawRoundRect(if (active) Cyan.copy(alpha = .88f) else Color(0xFF4D78A5), androidx.compose.ui.geometry.Offset(left, 23f), androidx.compose.ui.geometry.Size(right - left, 24f), CornerRadius(5f, 5f))
+                        val hasVoice = voicePaths[index]?.let { File(it).isFile } == true
+                        drawRoundRect(if (active) Cyan.copy(alpha = .88f) else if (hasVoice) Color(0xFF4D78A5) else Color(0xFF4B4F60), androidx.compose.ui.geometry.Offset(left, 23f), androidx.compose.ui.geometry.Size(right - left, 24f), CornerRadius(5f, 5f))
                         val center = (left + right) / 2f
                         for (bar in 0 until 10) {
                             val height = 5f + abs(sin((index + 1) * (bar + 2).toDouble())).toFloat() * 17f
-                            drawLine(Color(0xFF74E8FF), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f - height), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f + height), 2.5f, StrokeCap.Round)
+                            drawLine(if (hasVoice) Color(0xFF74E8FF) else Color(0xFF8C91A2), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f - height), androidx.compose.ui.geometry.Offset(center - 25f + bar * 6f, 35f + height), 2.5f, StrokeCap.Round)
                         }
                     }
                     drawLine(Color.White, androidx.compose.ui.geometry.Offset(cursorX, 0f), androidx.compose.ui.geometry.Offset(cursorX, size.height), 2f)
@@ -293,7 +396,7 @@ private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, onSeek
                 }
             }
         }
-        Text("Swipe left / right to scrub · one synced AI audio waveform", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        Text("Swipe left / right to scrub · blue segments contain your recorded voice", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 
@@ -301,20 +404,34 @@ private fun SyncedMiniTimeline(cues: List<SubtitleCue>, positionMs: Long, onSeek
 private fun SubtitleVoiceCards(
     cues: List<SubtitleCue>,
     activeIndex: Int,
-    generatedIndex: Int,
-    generatedFiles: Map<Int, File>,
+    recordedFiles: Map<Int, File>,
     playingIndex: Int,
+    recordingIndex: Int,
+    recordingElapsedMs: Long,
     listState: LazyListState,
     modifier: Modifier,
     onTextChange: (Int, String) -> Unit,
-    onVoiceSettingsChanged: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
-    onGenerate: (Int, GeminiVoiceProfile) -> Unit
+    onRecord: (Int) -> Unit,
+    onRemove: (Int) -> Unit
 ) {
     LazyColumn(state = listState, modifier = modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
         itemsIndexed(cues, key = { index, cue -> "${cue.startMs}-$index" }) { index, cue ->
-            SubtitleVoiceCard(cue, index, index == activeIndex, generatedFiles[index], index == playingIndex, onTextChange, onVoiceSettingsChanged, onSeek, onPlayStop, onGenerate)
+            SubtitleVoiceCard(
+                cue = cue,
+                index = index,
+                active = index == activeIndex,
+                recordedFile = recordedFiles[index]?.takeIf { it.isFile },
+                playing = index == playingIndex,
+                recording = index == recordingIndex,
+                recordingElapsedMs = recordingElapsedMs,
+                onTextChange = onTextChange,
+                onSeek = onSeek,
+                onPlayStop = onPlayStop,
+                onRecord = onRecord,
+                onRemove = onRemove
+            )
         }
     }
 }
@@ -324,29 +441,27 @@ private fun SubtitleVoiceCard(
     cue: SubtitleCue,
     index: Int,
     active: Boolean,
-    generatedFile: File?,
+    recordedFile: File?,
     playing: Boolean,
+    recording: Boolean,
+    recordingElapsedMs: Long,
     onTextChange: (Int, String) -> Unit,
-    onVoiceSettingsChanged: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
-    onGenerate: (Int, GeminiVoiceProfile) -> Unit
+    onRecord: (Int) -> Unit,
+    onRemove: (Int) -> Unit
 ) {
-    var voiceMenu by remember { mutableStateOf(false) }
-    var emotionMenu by remember { mutableStateOf(false) }
-    var voice by remember { mutableStateOf(GeminiVoiceProfile.FEMALE_MIDDLE) }
-    var emotion by remember { mutableStateOf(GeminiEmotion.NEUTRAL) }
     Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(17.dp)).background(DubbingCard).border(if (active) 2.dp else 1.dp, if (active) Cyan else Color(0xFF3B4255), RoundedCornerShape(17.dp)).clickable { onSeek(cue.startMs) }.padding(12.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${formatDubbingTime(cue.startMs)} – ${formatDubbingTime(cue.endMs)}", color = if (active) Cyan else Color(0xFFA8AFC0), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-            if (generatedFile != null) {
+            if (recordedFile != null) {
                 IconButton(onClick = { onPlayStop(index) }, modifier = Modifier.size(34.dp)) {
-                    Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "Play or stop voice", tint = Cyan, modifier = Modifier.size(18.dp))
+                    Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "Play or stop recorded voice", tint = Cyan, modifier = Modifier.size(18.dp))
                 }
             } else Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFB3B9CB), modifier = Modifier.size(19.dp))
         }
-        OutlinedTextField(value = cue.text, onValueChange = { onTextChange(index, it) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp), maxLines = 3, label = { Text("Subtitle text") })
-        generatedFile?.let { file ->
+        androidx.compose.material3.OutlinedTextField(value = cue.text, onValueChange = { onTextChange(index, it) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp), maxLines = 3, label = { androidx.compose.material3.Text("Subtitle text") })
+        recordedFile?.let { file ->
             val duration = remember(file.absolutePath) { audioDurationMs(file) }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
                 AudioWaveform(Modifier.weight(1f).height(24.dp), playing)
@@ -355,30 +470,13 @@ private fun SubtitleVoiceCard(
         }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.weight(1f)) {
-                Button(onClick = { voiceMenu = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171A24)), shape = RoundedCornerShape(10.dp)) {
-                    Text(voice.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Color.White)
-                }
-                DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
-                    GeminiVoiceProfile.options.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { voice = option; voiceMenu = false; onVoiceSettingsChanged(index) })
-                    }
-                }
-            }
-            Box(Modifier.weight(.72f)) {
-                Button(onClick = { emotionMenu = true }, modifier = Modifier.fillMaxWidth(), colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF171A24)), shape = RoundedCornerShape(10.dp)) {
-                    Text(emotion.label, maxLines = 1, overflow = TextOverflow.Ellipsis, fontSize = 10.sp, color = Color.White)
-                }
-                DropdownMenu(expanded = emotionMenu, onDismissRequest = { emotionMenu = false }) {
-                    GeminiEmotion.options.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { emotion = option; emotionMenu = false; onVoiceSettingsChanged(index) })
-                    }
-                }
-            }
-            Button(onClick = { onGenerate(index, voice.copy(emotion = emotion)) }, modifier = Modifier.widthIn(min = 118.dp).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generatedFile != null) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
-                Icon(if (generatedFile != null) Icons.Default.GraphicEq else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
+            Button(onClick = { onRecord(index) }, modifier = Modifier.weight(1f).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFB84C65) else Violet), shape = RoundedCornerShape(11.dp)) {
+                Icon(if (recording) Icons.Default.Stop else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generatedFile != null) "Regenerate Voice" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(if (recording) "Stop ${formatDubbingTime(recordingElapsedMs)}" else if (recordedFile != null) "Record again" else "Record voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+            if (recordedFile != null) {
+                TextButton(onClick = { onRemove(index) }, modifier = Modifier.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 10.sp) }
             }
         }
     }
@@ -397,8 +495,14 @@ private fun AudioWaveform(modifier: Modifier, playing: Boolean) {
 
 private fun audioDurationMs(file: File): Long {
     val retriever = MediaMetadataRetriever()
-    return try { retriever.setDataSource(file.absolutePath); retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L }
-    catch (_: Exception) { 0L } finally { runCatching { retriever.release() } }
+    return try {
+        retriever.setDataSource(file.absolutePath)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (_: Exception) {
+        0L
+    } finally {
+        runCatching { retriever.release() }
+    }
 }
 
 private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
@@ -407,87 +511,6 @@ private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
 }
 
 private fun formatDubbingTime(milliseconds: Long): String {
-    val totalSeconds = (milliseconds.coerceAtLeast(0L) / 1000L)
+    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
-}
-
-
-data class GeminiEmotion(val label: String, val style: String) {
-    companion object {
-        val NEUTRAL = GeminiEmotion("ပုံမှန်အသံ", "natural, clear narration")
-        val CONVERSATIONAL = GeminiEmotion("ပုံမှန်စကားပြောအသံ", "natural conversational speaking voice, relaxed and clear")
-        val IRRITATED = GeminiEmotion("စိတ်ဆိုးသံ", "irritated and annoyed delivery")
-        val ANGRY = GeminiEmotion("ဒေါသထွက်သံ", "angry, forceful delivery")
-        val LAUGHING = GeminiEmotion("ရယ်မောသံ", "laughing warmly and playfully")
-        val CRYING = GeminiEmotion("ငိုသံ", "crying softly with a trembling voice")
-        val ARROGANT = GeminiEmotion("မောက်မာသံ", "arrogant, haughty delivery")
-        val PROUD = GeminiEmotion("ဂုဏ်ယူသံ", "proud, confident delivery")
-        val options = listOf(CONVERSATIONAL, NEUTRAL, IRRITATED, ANGRY, LAUGHING, CRYING, ARROGANT, PROUD)
-    }
-}
-
-data class GeminiVoiceProfile(
-    val label: String,
-    val voiceName: String,
-    val gender: String,
-    val age: String,
-    val emotion: GeminiEmotion = GeminiEmotion.NEUTRAL
-) {
-    val style: String
-        get() = "$gender $age voice, ${emotion.style}, speak Burmese clearly"
-
-    companion object {
-        val FEMALE_CHILD = GeminiVoiceProfile("မိန်းကလေးအသံ · ကလေး", "Leda", "female", "child")
-        val MALE_CHILD = GeminiVoiceProfile("ယောက်ျားလေးအသံ · ကလေး", "Puck", "male", "child")
-        val FEMALE_MIDDLE = GeminiVoiceProfile("အမျိုးသမီးအသံ · လူလတ်ပိုင်း", "Kore", "female", "middle-aged")
-        val MALE_MIDDLE = GeminiVoiceProfile("အမျိုးသားအသံ · လူလတ်ပိုင်း", "Charon", "male", "middle-aged")
-        val FEMALE_ELDERLY = GeminiVoiceProfile("အမျိုးသမီးအသံ · လူကြီး", "Gacrux", "female", "elderly")
-        val MALE_ELDERLY = GeminiVoiceProfile("အမျိုးသားအသံ · လူကြီး", "Algenib", "male", "elderly")
-        val options = listOf(FEMALE_CHILD, MALE_CHILD, FEMALE_MIDDLE, MALE_MIDDLE, FEMALE_ELDERLY, MALE_ELDERLY)
-    }
-}
-
-private object GeminiTtsClient {
-    suspend fun generate(context: Context, text: String, profile: GeminiVoiceProfile, configuredApiKey: String): Result<File> = withContext(Dispatchers.IO) {
-        val apiKey = configuredApiKey.trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
-        if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Add GEMINI_API_KEY to Gradle properties first"))
-        runCatching {
-            val request = JSONObject().apply {
-                put("contents", org.json.JSONArray().put(JSONObject().apply {
-                    put("role", "user")
-                    put("parts", org.json.JSONArray().put(JSONObject().apply {
-                        put("text", text)
-                        put("speech_metadata", JSONObject().put("style", profile.style))
-                    }))
-                }))
-                put("generationConfig", JSONObject().apply {
-                    put("responseModalities", org.json.JSONArray().put("AUDIO"))
-                    put("speechConfig", JSONObject().apply {
-                        put("voiceConfig", JSONObject().apply {
-                            put("prebuiltVoiceConfig", JSONObject().put("voiceName", profile.voiceName))
-                        })
-                    })
-                })
-            }
-            val connection = (URL("https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash-tts:generateContent?key=$apiKey").openConnection() as HttpURLConnection).apply {
-                requestMethod = "POST"
-                connectTimeout = 30_000
-                readTimeout = 120_000
-                doOutput = true
-                setRequestProperty("Content-Type", "application/json")
-            }
-            connection.outputStream.use { it.write(request.toString().toByteArray(Charsets.UTF_8)) }
-            val responseCode = connection.responseCode
-            val responseText = (if (responseCode in 200..299) connection.inputStream else connection.errorStream).bufferedReader().use { it.readText() }
-            if (responseCode !in 200..299) error("Gemini API $responseCode: $responseText")
-            val parts = JSONObject(responseText).getJSONArray("candidates").getJSONObject(0).getJSONObject("content").getJSONArray("parts")
-            var audioData: String? = null
-            for (index in 0 until parts.length()) {
-                val inline = parts.getJSONObject(index).optJSONObject("inlineData")
-                if (inline != null) { audioData = inline.optString("data"); break }
-            }
-            val bytes = Base64.decode(audioData ?: error("Gemini returned no audio"), Base64.DEFAULT)
-            File(context.cacheDir, "gemini_voice_${System.currentTimeMillis()}.wav").apply { writeBytes(bytes) }
-        }
-    }
 }
