@@ -301,14 +301,14 @@ private fun formatDubbingTime(milliseconds: Long): String {
 
 data class GeminiEmotion(val label: String, val style: String) {
     companion object {
-        val NEUTRAL = GeminiEmotion("Neutral", "natural, clear narration")
-        val CONVERSATIONAL = GeminiEmotion("Normal conversation", "natural conversational speaking voice, relaxed and clear")
-        val IRRITATED = GeminiEmotion("Irritated", "irritated and annoyed delivery")
-        val ANGRY = GeminiEmotion("Angry", "angry, forceful delivery")
-        val LAUGHING = GeminiEmotion("Laughing", "laughing warmly and playfully")
-        val CRYING = GeminiEmotion("Crying", "crying softly with a trembling voice")
-        val ARROGANT = GeminiEmotion("Arrogant", "arrogant, haughty delivery")
-        val PROUD = GeminiEmotion("Proud", "proud, confident delivery")
+        val NEUTRAL = GeminiEmotion("ပုံမှန်အသံ", "natural, clear narration")
+        val CONVERSATIONAL = GeminiEmotion("ပုံမှန်စကားပြောအသံ", "natural conversational speaking voice, relaxed and clear")
+        val IRRITATED = GeminiEmotion("စိတ်ဆိုးသံ", "irritated and annoyed delivery")
+        val ANGRY = GeminiEmotion("ဒေါသထွက်သံ", "angry, forceful delivery")
+        val LAUGHING = GeminiEmotion("ရယ်မောသံ", "laughing warmly and playfully")
+        val CRYING = GeminiEmotion("ငိုသံ", "crying softly with a trembling voice")
+        val ARROGANT = GeminiEmotion("မောက်မာသံ", "arrogant, haughty delivery")
+        val PROUD = GeminiEmotion("ဂုဏ်ယူသံ", "proud, confident delivery")
         val options = listOf(CONVERSATIONAL, NEUTRAL, IRRITATED, ANGRY, LAUGHING, CRYING, ARROGANT, PROUD)
     }
 }
@@ -324,12 +324,12 @@ data class GeminiVoiceProfile(
         get() = "$gender $age voice, ${emotion.style}, speak Burmese clearly"
 
     companion object {
-        val FEMALE_CHILD = GeminiVoiceProfile("Female · Child", "Leda", "female", "child")
-        val MALE_CHILD = GeminiVoiceProfile("Male · Child", "Puck", "male", "child")
-        val FEMALE_MIDDLE = GeminiVoiceProfile("Female · Middle-aged", "Kore", "female", "middle-aged")
-        val MALE_MIDDLE = GeminiVoiceProfile("Male · Middle-aged", "Charon", "male", "middle-aged")
-        val FEMALE_ELDERLY = GeminiVoiceProfile("Female · Elderly", "Gacrux", "female", "elderly")
-        val MALE_ELDERLY = GeminiVoiceProfile("Male · Elderly", "Algenib", "male", "elderly")
+        val FEMALE_CHILD = GeminiVoiceProfile("မိန်းကလေးအသံ · ကလေး", "Leda", "female", "child")
+        val MALE_CHILD = GeminiVoiceProfile("ယောက်ျားလေးအသံ · ကလေး", "Puck", "male", "child")
+        val FEMALE_MIDDLE = GeminiVoiceProfile("အမျိုးသမီးအသံ · လူလတ်ပိုင်း", "Kore", "female", "middle-aged")
+        val MALE_MIDDLE = GeminiVoiceProfile("အမျိုးသားအသံ · လူလတ်ပိုင်း", "Charon", "male", "middle-aged")
+        val FEMALE_ELDERLY = GeminiVoiceProfile("အမျိုးသမီးအသံ · လူကြီး", "Gacrux", "female", "elderly")
+        val MALE_ELDERLY = GeminiVoiceProfile("အမျိုးသားအသံ · လူကြီး", "Algenib", "male", "elderly")
         val options = listOf(FEMALE_CHILD, MALE_CHILD, FEMALE_MIDDLE, MALE_MIDDLE, FEMALE_ELDERLY, MALE_ELDERLY)
     }
 }
