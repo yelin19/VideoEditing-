@@ -120,6 +120,7 @@ internal fun DubbingScreen(
     var screenMessage by remember { mutableStateOf<String?>(null) }
     var selectedIndex by remember { mutableIntStateOf(0) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
+    var showVoiceTimeline by remember { mutableStateOf(true) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
@@ -330,7 +331,30 @@ internal fun DubbingScreen(
                 Text(if (muteOriginal) "Original video audio: OFF" else "Original video audio: ON", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 Switch(checked = !muteOriginal, onCheckedChange = { muteOriginal = !it; onMuteOriginalChange(muteOriginal) })
             }
-            VoiceAlignmentTimeline(cues, positionMs, voicePaths, voiceOffsets, onSeek = { positionMs = it }, onOffsetChange = { index, offset -> voiceOffsets[index] = offset.coerceIn(-60_000L, 60_000L); publishVoiceOffsets() })
+            if (showVoiceTimeline) {
+                VoiceAlignmentTimeline(
+                    cues = cues,
+                    positionMs = positionMs,
+                    voicePaths = voicePaths,
+                    voiceOffsets = voiceOffsets,
+                    onSeek = { positionMs = it; subtitleSeekRequestKey++ },
+                    onOffsetChange = { index, offset ->
+                        voiceOffsets[index] = offset.coerceIn(-60_000L, 60_000L)
+                        publishVoiceOffsets()
+                    },
+                    onToggleVisibility = { showVoiceTimeline = false }
+                )
+            } else {
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("VOICE ALIGNMENT hidden", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    TextButton(onClick = { showVoiceTimeline = true }) {
+                        Text("Show voice tracks", color = Cyan, fontSize = 10.sp)
+                    }
+                }
+            }
 
             Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(Icons.Default.RecordVoiceOver, null, tint = Cyan, modifier = Modifier.size(18.dp))
@@ -399,17 +423,23 @@ private fun VoiceAlignmentTimeline(
     voicePaths: Map<Int, String>,
     voiceOffsets: Map<Int, Long>,
     onSeek: (Long) -> Unit,
-    onOffsetChange: (Int, Long) -> Unit
+    onOffsetChange: (Int, Long) -> Unit,
+    onToggleVisibility: () -> Unit
 ) {
     val scroll = rememberScrollState()
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
     val timelineWidth = 760.dp
-    val laneHeight = 48.dp
+    val laneHeight = 58.dp
     val density = LocalDensity.current
     val timelineWidthPx = with(density) { timelineWidth.toPx() }
     val laneHeightPx = with(density) { laneHeight.toPx() }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
-        Text("VOICE ALIGNMENT · drag each clip left / right", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text("VOICE ALIGNMENT · drag each clip left / right", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(onClick = onToggleVisibility, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                Text("Hide", color = Color(0xFFB7C0D8), fontSize = 10.sp)
+            }
+        }
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.width(48.dp).height(laneHeight * 2), verticalArrangement = Arrangement.SpaceEvenly) {
                 Text("V1", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
@@ -454,6 +484,7 @@ private fun VoiceAlignmentTimeline(
                             val top = (index % 2) * laneHeightPx + 9f
                             drawRoundRect(if (index == cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }) Cyan else if (index % 2 == 0) Color(0xFF4D78A5) else Color(0xFF70549C), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(right - left, laneHeightPx - 16f), CornerRadius(5f, 5f))
                             drawLine(Color.White.copy(alpha = .75f), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Offset(left, top + laneHeightPx - 16f), 2f)
+                            drawLine(Color.White.copy(alpha = .75f), androidx.compose.ui.geometry.Offset(right, top), androidx.compose.ui.geometry.Offset(right, top + laneHeightPx - 16f), 2f)
                         }
                     }
                     val cursorX = size.width * positionMs.coerceIn(0L, total) / total
