@@ -32,6 +32,7 @@ import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -61,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import android.content.Context
 import android.util.Base64
 import kotlinx.coroutines.Dispatchers
@@ -88,6 +90,10 @@ internal fun DubbingScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("video_editing", Context.MODE_PRIVATE) }
+    var geminiApiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", BuildConfig.GEMINI_API_KEY) ?: "") }
+    var apiKeyDraft by remember { mutableStateOf(geminiApiKey) }
+    var showApiKeyDialog by remember { mutableStateOf(false) }
     var cues by remember(initialCues) { mutableStateOf(initialCues) }
     var positionMs by remember { mutableStateOf(0L) }
     var generatedIndex by remember { mutableIntStateOf(-1) }
@@ -107,6 +113,9 @@ internal fun DubbingScreen(
             Column(Modifier.weight(1f)) {
                 Text("AI VIDEO DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            IconButton(onClick = { apiKeyDraft = geminiApiKey; showApiKeyDialog = true }) {
+                Icon(Icons.Default.Settings, "Gemini API key", tint = if (geminiApiKey.isBlank()) Color(0xFFFFB86B) else Color.White)
             }
             TextButton(onClick = { }) { Text("Export", color = Color.White) }
         }
@@ -168,7 +177,7 @@ internal fun DubbingScreen(
                     generatingIndex = index
                     generationMessage = "Creating ${profile.label} voice with Gemini…"
                     scope.launch {
-                        val result = GeminiTtsClient.generate(context, cues[index].text, profile)
+                        val result = GeminiTtsClient.generate(context, cues[index].text, profile, geminiApiKey)
                         generatingIndex = -1
                         result.onSuccess {
                             generatedIndex = index
@@ -181,6 +190,35 @@ internal fun DubbingScreen(
                 }
             )
         }
+    }
+    if (showApiKeyDialog) {
+        AlertDialog(
+            onDismissRequest = { showApiKeyDialog = false },
+            title = { Text("Gemini API Key") },
+            text = {
+                Column {
+                    Text("Paste your Google Gemini API key to enable Generate Voice.", fontSize = 12.sp, color = Color(0xFFA7ACBC))
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = apiKeyDraft,
+                        onValueChange = { apiKeyDraft = it },
+                        modifier = Modifier.fillMaxWidth(),
+                        singleLine = true,
+                        label = { Text("API key") },
+                        visualTransformation = PasswordVisualTransformation()
+                    )
+                }
+            },
+            dismissButton = { TextButton(onClick = { showApiKeyDialog = false }) { Text("Cancel") } },
+            confirmButton = {
+                TextButton(onClick = {
+                    geminiApiKey = apiKeyDraft.trim()
+                    prefs.edit().putString("gemini_api_key", geminiApiKey).apply()
+                    generationMessage = if (geminiApiKey.isBlank()) "Gemini API key cleared" else "Gemini API key saved"
+                    showApiKeyDialog = false
+                }) { Text("Save") }
+            }
+        )
     }
 }
 
@@ -335,8 +373,8 @@ data class GeminiVoiceProfile(
 }
 
 private object GeminiTtsClient {
-    suspend fun generate(context: Context, text: String, profile: GeminiVoiceProfile): Result<File> = withContext(Dispatchers.IO) {
-        val apiKey = BuildConfig.GEMINI_API_KEY.trim()
+    suspend fun generate(context: Context, text: String, profile: GeminiVoiceProfile, configuredApiKey: String): Result<File> = withContext(Dispatchers.IO) {
+        val apiKey = configuredApiKey.trim().ifBlank { BuildConfig.GEMINI_API_KEY.trim() }
         if (apiKey.isBlank()) return@withContext Result.failure(IllegalStateException("Add GEMINI_API_KEY to Gradle properties first"))
         runCatching {
             val request = JSONObject().apply {
