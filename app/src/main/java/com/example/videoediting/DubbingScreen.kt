@@ -119,6 +119,7 @@ internal fun DubbingScreen(
     var pendingRecordIndex by remember { mutableStateOf<Int?>(null) }
     var screenMessage by remember { mutableStateOf<String?>(null) }
     var selectedIndex by remember { mutableIntStateOf(0) }
+    var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
@@ -130,6 +131,13 @@ internal fun DubbingScreen(
 
     fun publishVoiceOffsets() {
         onVoiceOffsetsChange(voiceOffsets.toMap())
+    }
+
+    fun selectSubtitle(index: Int) {
+        val safeIndex = index.coerceIn(0, cues.lastIndex)
+        selectedIndex = safeIndex
+        positionMs = cues[safeIndex].startMs
+        subtitleSeekRequestKey++
     }
 
     fun stopVoicePreview() {
@@ -295,6 +303,8 @@ internal fun DubbingScreen(
                         voiceOffsets = voiceOffsets,
                         modifier = Modifier.fillMaxSize(),
                         fillVideo = false,
+                        seekToMs = positionMs,
+                        seekRequestKey = subtitleSeekRequestKey,
                         onPosition = { positionMs = it }
                     )
                     val cue = cues.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
@@ -343,9 +353,9 @@ internal fun DubbingScreen(
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
             val selectedCue = cues[safeIndex]
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = safeIndex > 0, onClick = { selectedIndex = safeIndex - 1; positionMs = cues[safeIndex - 1].startMs }) { Text("‹ Prev") }
+                TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }) { Text("‹ Prev") }
                 Text("Subtitle ${safeIndex + 1} / ${cues.size}", color = Cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectedIndex = safeIndex + 1; positionMs = cues[safeIndex + 1].startMs }) { Text("Next ›") }
+                TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }) { Text("Next ›") }
             }
             SubtitleVoiceCard(
                 cue = selectedCue,
@@ -362,7 +372,7 @@ internal fun DubbingScreen(
                     cues = cues.toMutableList().also { it[index] = it[index].copy(text = text) }
                     onCuesChange(cues)
                 },
-                onSeek = { positionMs = it },
+                onSeek = { positionMs = it; subtitleSeekRequestKey++ },
                 onPlayStop = { index -> if (playingIndex == index) stopVoicePreview() else startVoicePreview(index) },
                 onRecord = { index ->
                     if (recordingIndex == index) stopRecording() else {

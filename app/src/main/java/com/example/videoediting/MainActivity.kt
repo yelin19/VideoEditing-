@@ -196,6 +196,7 @@ private fun EditorScreen() {
     var voiceTracks by remember { mutableStateOf(loadVoiceTracks(prefs)) }
     var voiceOffsets by remember { mutableStateOf(loadVoiceOffsets(prefs)) }
     var subtitlePreviewRestartKey by remember { mutableIntStateOf(0) }
+    var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     val naraSar = remember(context) { NaraSarTranscriber(context) }
     var naraModelReady by remember { mutableStateOf(naraSar.isModelInstalled()) }
     var naraDownloading by remember { mutableStateOf(false) }
@@ -292,7 +293,7 @@ private fun EditorScreen() {
             val previewWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             val previewHeight = previewWidth * 16f / 9f
             Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D))) {
-                if (videoUri != null) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, Modifier.fillMaxSize(), onPosition = { previewPositionMs = it })
+                if (videoUri != null) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
                 if (videoUri == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Movie, null, tint = Color(0xFF73798C), modifier = Modifier.size(36.dp))
                     Spacer(Modifier.height(8.dp)); Text("Your 9:16 video preview", color = Color(0xFFA7ACBC), fontSize = 12.sp)
@@ -866,6 +867,8 @@ internal fun VideoPreview(
     voiceOffsets: Map<Int, Long> = emptyMap(),
     modifier: Modifier = Modifier,
     fillVideo: Boolean = false,
+    seekToMs: Long? = null,
+    seekRequestKey: Int = 0,
     onPosition: (Long) -> Unit
 ) {
     val context = LocalContext.current
@@ -981,6 +984,15 @@ internal fun VideoPreview(
             }
             delay(250)
         }
+    }
+    LaunchedEffect(player, seekRequestKey) {
+        val requestedPosition = seekToMs ?: return@LaunchedEffect
+        for (attempt in 0 until 40) {
+            if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) break
+            delay(50)
+        }
+        player.seekTo(requestedPosition.coerceAtLeast(0L))
+        onPosition(requestedPosition.coerceAtLeast(0L))
     }
     AndroidView(
         modifier = modifier,
