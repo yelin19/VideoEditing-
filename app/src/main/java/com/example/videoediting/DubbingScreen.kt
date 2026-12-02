@@ -111,6 +111,17 @@ internal fun DubbingScreen(
     val scope = rememberCoroutineScope()
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
 
+    fun invalidateGeneratedAudio(index: Int) {
+        generatedFiles.remove(index)
+        if (playingIndex == index) {
+            activePlayer?.stop()
+            activePlayer?.release()
+            activePlayer = null
+            playingIndex = -1
+        }
+        if (generatedIndex == index) generatedIndex = -1
+    }
+
     LaunchedEffect(activeIndex, cues.size) {
         if (cues.isNotEmpty() && activeIndex in cues.indices) cardListState.animateScrollToItem(activeIndex)
     }
@@ -179,9 +190,11 @@ internal fun DubbingScreen(
                 listState = cardListState,
                 modifier = Modifier.fillMaxWidth().weight(1f),
                 onTextChange = { index, text ->
+                    invalidateGeneratedAudio(index)
                     cues = cues.toMutableList().also { it[index] = it[index].copy(text = text) }
                     onCuesChange(cues)
                 },
+                onVoiceSettingsChanged = { index -> invalidateGeneratedAudio(index) },
                 onSeek = { positionMs = it },
                 onPlayStop = { index ->
                     if (playingIndex == index) {
@@ -294,13 +307,14 @@ private fun SubtitleVoiceCards(
     listState: LazyListState,
     modifier: Modifier,
     onTextChange: (Int, String) -> Unit,
+    onVoiceSettingsChanged: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
     onGenerate: (Int, GeminiVoiceProfile) -> Unit
 ) {
     LazyColumn(state = listState, modifier = modifier.padding(horizontal = 12.dp), verticalArrangement = Arrangement.spacedBy(9.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 20.dp)) {
         itemsIndexed(cues, key = { index, cue -> "${cue.startMs}-$index" }) { index, cue ->
-            SubtitleVoiceCard(cue, index, index == activeIndex, generatedFiles[index], index == playingIndex, onTextChange, onSeek, onPlayStop, onGenerate)
+            SubtitleVoiceCard(cue, index, index == activeIndex, generatedFiles[index], index == playingIndex, onTextChange, onVoiceSettingsChanged, onSeek, onPlayStop, onGenerate)
         }
     }
 }
@@ -313,6 +327,7 @@ private fun SubtitleVoiceCard(
     generatedFile: File?,
     playing: Boolean,
     onTextChange: (Int, String) -> Unit,
+    onVoiceSettingsChanged: (Int) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
     onGenerate: (Int, GeminiVoiceProfile) -> Unit
@@ -346,7 +361,7 @@ private fun SubtitleVoiceCard(
                 }
                 DropdownMenu(expanded = voiceMenu, onDismissRequest = { voiceMenu = false }) {
                     GeminiVoiceProfile.options.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { voice = option; voiceMenu = false })
+                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { voice = option; voiceMenu = false; onVoiceSettingsChanged(index) })
                     }
                 }
             }
@@ -356,14 +371,14 @@ private fun SubtitleVoiceCard(
                 }
                 DropdownMenu(expanded = emotionMenu, onDismissRequest = { emotionMenu = false }) {
                     GeminiEmotion.options.forEach { option ->
-                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { emotion = option; emotionMenu = false })
+                        DropdownMenuItem(text = { Text(option.label, fontSize = 12.sp) }, onClick = { emotion = option; emotionMenu = false; onVoiceSettingsChanged(index) })
                     }
                 }
             }
             Button(onClick = { onGenerate(index, voice.copy(emotion = emotion)) }, modifier = Modifier.widthIn(min = 118.dp).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (generatedFile != null) Color(0xFF287C87) else Violet), shape = RoundedCornerShape(11.dp)) {
                 Icon(if (generatedFile != null) Icons.Default.GraphicEq else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generatedFile != null) "Voice ready" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                Text(if (generatedFile != null) "Regenerate Voice" else "Generate Voice", fontSize = 10.sp, fontWeight = FontWeight.Bold)
             }
         }
     }
