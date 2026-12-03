@@ -18,10 +18,12 @@ import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -81,10 +83,13 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.collectLatest
+import androidx.compose.runtime.snapshotFlow
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sin
@@ -493,13 +498,35 @@ private fun VoiceAlignmentTimeline(
                 Text("Hide", color = Color(0xFFB7C0D8), fontSize = 10.sp)
             }
         }
-        Row(Modifier.fillMaxWidth().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
+        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.width(48.dp).height(timelineHeight), verticalArrangement = Arrangement.Bottom) {
                 Spacer(Modifier.height(rulerHeight + filmstripHeight))
                 Text("V1", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text("V2", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Box(Modifier.width(timelineWidth).height(timelineHeight)
+            BoxWithConstraints(Modifier.weight(1f).height(timelineHeight)) {
+                val viewportWidth = maxWidth
+                var suppressScrollSeek by remember { mutableStateOf(false) }
+                LaunchedEffect(positionMs, timelineWidthPx, total, scroll.maxValue) {
+                    val target = (positionMs.toFloat() / total * timelineWidthPx).toInt().coerceIn(0, scroll.maxValue)
+                    if (kotlin.math.abs(scroll.value - target) > 2) {
+                        suppressScrollSeek = true
+                        scroll.animateScrollTo(target)
+                        suppressScrollSeek = false
+                    }
+                }
+                LaunchedEffect(timelineWidthPx, total) {
+                    snapshotFlow { scroll.value }.collectLatest { value ->
+                        if (!suppressScrollSeek) {
+                            val current = (value.toFloat() / timelineWidthPx * total).toLong().coerceIn(0L, total)
+                            if (kotlin.math.abs(current - latestPositionMs.value) > 40L) onSeek(current)
+                        }
+                    }
+                }
+                Box(Modifier.fillMaxSize()) {
+                    Row(Modifier.fillMaxSize().horizontalScroll(scroll), verticalAlignment = Alignment.Top) {
+                        Spacer(Modifier.width(viewportWidth * .5f))
+                        Box(Modifier.width(timelineWidth).height(timelineHeight)
                 .pointerInput(total) {
                     detectTapGestures { offset -> onSeek((offset.x / timelineWidthPx * total).toLong().coerceIn(0L, total)) }
                 }
@@ -630,8 +657,11 @@ private fun VoiceAlignmentTimeline(
                             }
                         }
                     }
-                    val cursorX = size.width * positionMs.coerceIn(0L, total) / total
-                    drawLine(Color.White, androidx.compose.ui.geometry.Offset(cursorX, 0f), androidx.compose.ui.geometry.Offset(cursorX, size.height), 2f)
+                }
+            }
+                        Spacer(Modifier.width(viewportWidth * .5f))
+                    }
+                    Box(Modifier.align(Alignment.Center).zIndex(20f).width(2.dp).fillMaxHeight().background(Color.White))
                 }
             }
         }
