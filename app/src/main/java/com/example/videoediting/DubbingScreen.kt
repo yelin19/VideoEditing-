@@ -1,5 +1,6 @@
 package com.example.videoediting
 
+import android.graphics.Bitmap
 import android.Manifest
 import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
@@ -67,6 +68,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -75,9 +78,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import java.io.File
 import kotlin.math.abs
 import kotlin.math.sin
@@ -344,6 +351,7 @@ internal fun DubbingScreen(
             if (showVoiceTimeline) {
                 VoiceAlignmentTimeline(
                     cues = cues,
+                    videoUri = videoUri,
                     selectedIndex = selectedIndex.coerceIn(0, cues.lastIndex.coerceAtLeast(0)),
                     positionMs = positionMs,
                     voicePaths = voicePaths,
@@ -438,6 +446,7 @@ internal fun DubbingScreen(
 @Composable
 private fun VoiceAlignmentTimeline(
     cues: List<SubtitleCue>,
+    videoUri: Uri?,
     selectedIndex: Int,
     positionMs: Long,
     voicePaths: Map<Int, String>,
@@ -448,6 +457,7 @@ private fun VoiceAlignmentTimeline(
     onTrimDurationChange: (Int, Long) -> Unit,
     onToggleVisibility: () -> Unit
 ) {
+    val context = LocalContext.current
     val scroll = rememberScrollState()
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
     val laneHeight = 38.dp
@@ -458,6 +468,21 @@ private fun VoiceAlignmentTimeline(
     val laneHeightPx = with(density) { laneHeight.toPx() }
     val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
     val latestVoiceTrimDurations = rememberUpdatedState(voiceTrimDurations)
+    val latestPositionMs = rememberUpdatedState(positionMs)
+    var filmstrip by remember(videoUri, total) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    val rulerHeight = 22.dp
+    val filmstripHeight = 44.dp
+    val rulerHeightPx = with(density) { rulerHeight.toPx() }
+    val filmstripHeightPx = with(density) { filmstripHeight.toPx() }
+    val timelineHeight = rulerHeight + filmstripHeight + laneHeight * 2
+
+    LaunchedEffect(videoUri, total) {
+        val sourceUri = videoUri ?: run {
+            filmstrip = emptyList()
+            return@LaunchedEffect
+        }
+        filmstrip = withContext(Dispatchers.IO) { extractTimelineThumbnails(context, sourceUri, total) }
+    }
 
     fun availableClipDuration(index: Int): Long {
         val cueDuration = (cues.getOrNull(index)?.endMs ?: 0L) - (cues.getOrNull(index)?.startMs ?: 0L)
@@ -472,22 +497,25 @@ private fun VoiceAlignmentTimeline(
             }
         }
         Row(Modifier.fillMaxWidth().horizontalScroll(scroll), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(48.dp).height(laneHeight * 2), verticalArrangement = Arrangement.SpaceEvenly) {
+            Column(Modifier.width(48.dp).height(timelineHeight), verticalArrangement = Arrangement.Bottom) {
+                Spacer(Modifier.height(rulerHeight + filmstripHeight))
                 Text("V1", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 Text("V2", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
-            Box(Modifier.width(timelineWidth).height(laneHeight * 2)
+            Box(Modifier.width(timelineWidth).height(timelineHeight)
                 .pointerInput(total) {
                     detectTapGestures { offset -> onSeek((offset.x / timelineWidthPx * total).toLong().coerceIn(0L, total)) }
                 }
                 .pointerInput(total, voicePaths) {
                     var draggingIndex = -1
                     var trimmingIndex = -1
+                    var scrubbing = false
+                    var scrubPositionMs = positionMs
                     detectDragGestures(
                         onDragStart = { offset ->
-                            val lane = (offset.y / laneHeightPx).toInt().coerceIn(0, 1)
+                            val lane = ((offset.y - rulerHeightPx - filmstripHeightPx) / laneHeightPx).toInt()
                             draggingIndex = cues.indices.firstOrNull { index ->
-                                if (index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
+                                if (lane !in 0..1 || index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
                                 val timingOffset = latestVoiceOffsets.value[index] ?: 0L
                                 val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
                                 val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
@@ -501,10 +529,16 @@ private fun VoiceAlignmentTimeline(
                                 val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
                                 if (offset.x >= clipRight - 24f) index else -1
                             } else -1
+                            scrubbing = draggingIndex < 0
+                            scrubPositionMs = latestPositionMs.value
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            if (trimmingIndex >= 0) {
+                            if (scrubbing) {
+                                val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
+                                scrubPositionMs = (scrubPositionMs + deltaMs).coerceIn(0L, total)
+                                onSeek(scrubPositionMs)
+                            } else if (trimmingIndex >= 0) {
                                 val index = trimmingIndex
                                 val maxDuration = availableClipDuration(index)
                                 val currentDuration = latestVoiceTrimDurations.value[index] ?: maxDuration
@@ -516,12 +550,35 @@ private fun VoiceAlignmentTimeline(
                                 onOffsetChange(draggingIndex, (latestVoiceOffsets.value[draggingIndex] ?: 0L) + deltaMs)
                             }
                         },
-                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1 },
-                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1 }
+                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false },
+                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false }
                     )
                 }) {
                 Canvas(Modifier.fillMaxSize()) {
-                    repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, lane * laneHeightPx + 3f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 5f), CornerRadius(4f, 4f)) }
+                    drawRect(Color(0xFF202636), androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Size(size.width, rulerHeightPx + filmstripHeightPx))
+                    val rulerPaint = android.graphics.Paint().apply {
+                        color = android.graphics.Color.rgb(154, 162, 181)
+                        textSize = 9f * density.density
+                        isAntiAlias = true
+                    }
+                    val tickStepMs = 2_000L
+                    var tickMs = 0L
+                    while (tickMs <= total) {
+                        val tickX = size.width * tickMs / total
+                        drawLine(Color(0xFF7B849A), androidx.compose.ui.geometry.Offset(tickX, rulerHeightPx - 7f), androidx.compose.ui.geometry.Offset(tickX, rulerHeightPx), 1f)
+                        drawContext.canvas.nativeCanvas.drawText(formatDubbingTime(tickMs), tickX + 3f, rulerHeightPx - 9f, rulerPaint)
+                        tickMs += tickStepMs
+                    }
+                    if (filmstrip.isEmpty()) {
+                        drawRect(Color(0xFF151A26), androidx.compose.ui.geometry.Offset(0f, rulerHeightPx), androidx.compose.ui.geometry.Size(size.width, filmstripHeightPx))
+                    } else {
+                        val thumbWidth = size.width / filmstrip.size.toFloat()
+                        filmstrip.forEachIndexed { thumbIndex, thumbnail ->
+                            drawImage(thumbnail, dstOffset = IntOffset((thumbIndex * thumbWidth).toInt(), rulerHeightPx.toInt()), dstSize = IntSize(thumbWidth.toInt().coerceAtLeast(1), filmstripHeightPx.toInt()))
+                        }
+                    }
+                    drawLine(Color(0xFF0C111A), androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx), androidx.compose.ui.geometry.Offset(size.width, rulerHeightPx + filmstripHeightPx), 1f)
+                    repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx + lane * laneHeightPx + 3f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 5f), CornerRadius(4f, 4f)) }
                     cues.forEachIndexed { index, cue ->
                         val path = voicePaths[index]?.let(::File)
                         if (path?.isFile == true) {
@@ -529,7 +586,7 @@ private fun VoiceAlignmentTimeline(
                             val duration = voiceTrimDurations[index] ?: availableClipDuration(index)
                             val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
                             val right = (size.width * (cue.startMs + offset + duration).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
-                            val top = (index % 2) * laneHeightPx + 9f
+                            val top = rulerHeightPx + filmstripHeightPx + (index % 2) * laneHeightPx + 5f
                             val clipHeight = laneHeightPx - 10f
                             val clipSize = androidx.compose.ui.geometry.Size(right - left, clipHeight)
                             val clipOffset = androidx.compose.ui.geometry.Offset(left, top)
@@ -662,4 +719,22 @@ private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
 private fun formatDubbingTime(milliseconds: Long): String {
     val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
     return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+}
+
+private fun extractTimelineThumbnails(context: android.content.Context, uri: Uri, totalMs: Long): List<ImageBitmap> {
+    val retriever = MediaMetadataRetriever()
+    return runCatching {
+        retriever.setDataSource(context, uri)
+        val count = 14
+        (0 until count).mapNotNull { index ->
+            val timeMs = if (count <= 1) 0L else (totalMs * index / (count - 1)).coerceAtLeast(0L)
+            retriever.getFrameAtTime(timeMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { source ->
+                val width = 120
+                val height = 68
+                val scaled = Bitmap.createScaledBitmap(source, width, height, true)
+                if (scaled !== source) source.recycle()
+                scaled.asImageBitmap()
+            }
+        }
+    }.getOrDefault(emptyList()).also { runCatching { retriever.release() } }
 }
