@@ -94,6 +94,27 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
 import java.io.File
+import android.media.MediaCodec
+import android.media.MediaExtractor
+import android.media.MediaFormat
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.withFrameNanos
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.isActive
+import java.nio.ByteOrder
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -110,11 +131,13 @@ internal fun DubbingScreen(
     initialVoiceTracks: Map<Int, String>,
     initialVoiceOffsets: Map<Int, Long>,
     initialVoiceTrimDurations: Map<Int, Long>,
+    initialVoiceTrimStarts: Map<Int, Long>,
     initialMuteOriginal: Boolean,
     onCuesChange: (List<SubtitleCue>) -> Unit,
     onVoiceTracksChange: (Map<Int, String>) -> Unit,
     onVoiceOffsetsChange: (Map<Int, Long>) -> Unit,
     onVoiceTrimDurationsChange: (Map<Int, Long>) -> Unit,
+    onVoiceTrimStartsChange: (Map<Int, Long>) -> Unit,
     onMuteOriginalChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
@@ -130,6 +153,9 @@ internal fun DubbingScreen(
     }
     val voiceOffsets = remember(initialVoiceOffsets) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
     val voiceTrimDurations = remember(initialVoiceTrimDurations) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
+    val voiceTrimStarts = remember(initialVoiceTrimStarts) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
+    var exoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
+    var playerPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var playingIndex by remember { mutableIntStateOf(-1) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -158,6 +184,10 @@ internal fun DubbingScreen(
 
     fun publishVoiceTrimDurations() {
         onVoiceTrimDurationsChange(voiceTrimDurations.toMap())
+    }
+
+    fun publishVoiceTrimStarts() {
+        onVoiceTrimStartsChange(voiceTrimStarts.toMap())
     }
 
     fun selectSubtitle(index: Int) {
@@ -231,6 +261,8 @@ internal fun DubbingScreen(
                 savedDuration >= 0L -> {
                     voicePaths[index] = path.absolutePath
                     voiceOffsets[index] = 0L
+                    voiceTrimStarts.remove(index)
+                    publishVoiceTrimStarts()
                     publishVoiceOffsets()
                     if (savedDuration > 0L) {
                         voiceTrimDurations[index] = savedDuration
@@ -307,6 +339,16 @@ internal fun DubbingScreen(
         if (cues.isNotEmpty() && activeIndex in cues.indices) selectedIndex = activeIndex
     }
 
+    DisposableEffect(exoPlayer) {
+        val p = exoPlayer
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(isPlaying: Boolean) { playerPlaying = isPlaying }
+        }
+        p?.addListener(listener)
+        playerPlaying = p?.isPlaying == true
+        onDispose { p?.removeListener(listener) }
+    }
+
     DisposableEffect(Unit) {
         onDispose {
             latestActivePlayer.value?.runCatching { stop() }
@@ -333,6 +375,7 @@ internal fun DubbingScreen(
                 publishVoicePaths()
                 publishVoiceOffsets()
                 publishVoiceTrimDurations()
+                publishVoiceTrimStarts()
                 onBack()
             }, interactionSource = doneInteraction, modifier = doneSnappy) { Text("Done", color = Color.White) }
         }
@@ -353,10 +396,14 @@ internal fun DubbingScreen(
                         subtitleCues = cues,
                         recordedVoiceTracks = voicePaths,
                         voiceOffsets = voiceOffsets,
+                        voiceTrimDurations = voiceTrimDurations,
+                        voiceTrimStarts = voiceTrimStarts,
                         modifier = Modifier.fillMaxSize(),
                         fillVideo = false,
                         seekToMs = positionMs,
                         seekRequestKey = subtitleSeekRequestKey,
+                        positionIntervalMs = 100L,
+                        onPlayerReady = { exoPlayer = it },
                         onPosition = { positionMs = it }
                     )
                 } else {
@@ -367,6 +414,17 @@ internal fun DubbingScreen(
                 }
             }
             Row(Modifier.fillMaxWidth().padding(top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(
+                    onClick = {
+                        exoPlayer?.let { p ->
+                            if (p.isPlaying) p.pause() else {
+                                if (p.playbackState == Player.STATE_ENDED) p.seekTo(0L)
+                                p.play()
+                            }
+                        }
+                    },
+                    modifier = Modifier.size(36.dp)
+                ) { Icon(if (playerPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.White) }
                 Text(formatDubbingTime(positionMs), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(54.dp))
                 LinearProgressIndicator(progress = { timelineProgress(positionMs, cues) }, modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(3.dp)), color = Cyan, trackColor = Color(0xFF41485B))
                 Text(formatDubbingTime(cues.maxOfOrNull { it.endMs } ?: 0L), color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.width(54.dp))
@@ -380,11 +438,13 @@ internal fun DubbingScreen(
                 VoiceAlignmentTimeline(
                     cues = cues,
                     videoUri = videoUri,
+                    exoPlayer = exoPlayer,
                     selectedIndex = selectedIndex.coerceIn(0, cues.lastIndex.coerceAtLeast(0)),
-                    positionMs = positionMs,
+                    positionProvider = { positionMs },
                     voicePaths = voicePaths,
                     voiceOffsets = voiceOffsets,
                     voiceTrimDurations = voiceTrimDurations,
+                    voiceTrimStarts = voiceTrimStarts,
                     onSeek = { target ->
                         positionMs = target
                         cues.indexOfFirst { target >= it.startMs && target < it.endMs }
@@ -392,12 +452,15 @@ internal fun DubbingScreen(
                             ?.let { selectedIndex = it }
                         subtitleSeekRequestKey++
                     },
-                    onOffsetChange = { index, offset ->
+                    onSelect = { index -> if (index in cues.indices) selectedIndex = index },
+                    onClipChange = { index, offset, trimStart, duration ->
                         voiceOffsets[index] = offset.coerceIn(-60_000L, 60_000L)
-                        publishVoiceOffsets()
+                        voiceTrimStarts[index] = trimStart.coerceAtLeast(0L)
+                        voiceTrimDurations[index] = duration.coerceAtLeast(1L)
                     },
-                    onTrimDurationChange = { index, duration ->
-                        voiceTrimDurations[index] = duration.coerceAtLeast(1_000L)
+                    onClipCommit = {
+                        publishVoiceOffsets()
+                        publishVoiceTrimStarts()
                         publishVoiceTrimDurations()
                     },
                     onToggleVisibility = { showVoiceTimeline = false }
@@ -446,8 +509,10 @@ internal fun DubbingScreen(
                     stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
                     voiceTrimDurations.remove(index)
+                    voiceTrimStarts.remove(index)
                     publishVoicePaths()
                     publishVoiceTrimDurations()
+                    publishVoiceTrimStarts()
                     cues = cues.toMutableList().also { it[index] = it[index].copy(text = text) }
                     onCuesChange(cues)
                 },
@@ -464,8 +529,10 @@ internal fun DubbingScreen(
                     if (playingIndex == index) stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
                     voiceTrimDurations.remove(index)
+                    voiceTrimStarts.remove(index)
                     publishVoicePaths()
                     publishVoiceTrimDurations()
+                    publishVoiceTrimStarts()
                     screenMessage = "Subtitle ${index + 1} အသံကို ဖယ်ရှားပြီးပါပြီ။"
                 }
             )
@@ -473,51 +540,80 @@ internal fun DubbingScreen(
     }
 }
 
+private const val MIN_CLIP_MS = 300L
+private const val WAVE_PEAKS_PER_SEC = 25
+private val SubtitleBlockColor = Color(0xFF5B4A8C)
+private val SubtitleBlockSelected = Color(0xFF7B63C4)
+private val VoiceClipColor = Color(0xFF124E5B)
+private val VoiceClipSelected = Color(0xFF17677A)
+private val WaveColor = Color(0xFF7DE7F5)
+private val SnapColor = Color(0xFFFFD54F)
+
+private enum class ClipZone { BODY, LEFT, RIGHT }
+private data class ClipHit(val index: Int, val zone: ClipZone)
+
+private fun clampTo(value: Long, low: Long, high: Long): Long = if (high < low) low else value.coerceIn(low, high)
+
+/**
+ * CapCut-style timeline:
+ *  - fixed white playhead in the middle, content scrolls under it (with fling)
+ *  - tap anywhere on ruler / filmstrip / empty lane = instant seek
+ *  - pinch (or +/-) to zoom, ruler ticks adapt to the zoom level
+ *  - voice clips: tap = select, drag = move, white handles = trim start / trim end,
+ *    magnetic snapping (playhead, other clips, subtitle edges) with haptic tick
+ *  - real audio waveform
+ */
 @Composable
 private fun VoiceAlignmentTimeline(
     cues: List<SubtitleCue>,
     videoUri: Uri?,
+    exoPlayer: ExoPlayer?,
     selectedIndex: Int,
-    positionMs: Long,
+    positionProvider: () -> Long,
     voicePaths: Map<Int, String>,
     voiceOffsets: Map<Int, Long>,
     voiceTrimDurations: Map<Int, Long>,
+    voiceTrimStarts: Map<Int, Long>,
     onSeek: (Long) -> Unit,
-    onOffsetChange: (Int, Long) -> Unit,
-    onTrimDurationChange: (Int, Long) -> Unit,
+    onSelect: (Int) -> Unit,
+    onClipChange: (Int, Long, Long, Long) -> Unit,
+    onClipCommit: () -> Unit,
     onToggleVisibility: () -> Unit
 ) {
     val context = LocalContext.current
-    val scroll = rememberScrollState()
-    val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
-    val laneHeight = 38.dp
     val density = LocalDensity.current
-    val pxPerSecond = 55f
-    val timelineWidth = maxOf(760.dp, with(density) { (total.toFloat() / 1000f * pxPerSecond).toDp() })
-    val timelineWidthPx = with(density) { timelineWidth.toPx() }
-    val laneHeightPx = with(density) { laneHeight.toPx() }
-    val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
-    val latestVoiceTrimDurations = rememberUpdatedState(voiceTrimDurations)
-    val latestPositionMs = rememberUpdatedState(positionMs)
-    var timelineGestureActive by remember { mutableStateOf(false) }
-    val latestTimelineGestureActive = rememberUpdatedState(timelineGestureActive)
-    var filmstrip by remember(videoUri, total) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
-    val rulerHeight = 22.dp
-    val filmstripHeight = 44.dp
-    val rulerHeightPx = with(density) { rulerHeight.toPx() }
-    val filmstripHeightPx = with(density) { filmstripHeight.toPx() }
-    val timelineHeight = rulerHeight + filmstripHeight + laneHeight * 2
+    val dens = density.density
+    val haptic = LocalHapticFeedback.current
+    val scope = rememberCoroutineScope()
+    val scroll = rememberScrollState()
 
-    LaunchedEffect(videoUri, total) {
-        val sourceUri = videoUri ?: run {
-            filmstrip = emptyList()
-            return@LaunchedEffect
-        }
-        filmstrip = withContext(Dispatchers.IO) { extractTimelineThumbnails(context, sourceUri, total) }
+    // ---- time <-> pixel mapping -------------------------------------------------------------
+    val videoDurationMs by produceState(0L, videoUri) {
+        value = if (videoUri == null) 0L else withContext(Dispatchers.IO) { videoDurationOf(context, videoUri) }
     }
+    val total = maxOf(cues.maxOfOrNull { it.endMs } ?: 0L, videoDurationMs, 1_000L)
+    var requestedDpPerSecond by remember { mutableFloatStateOf(60f) }
+    val maxDpPerSecond = (190_000f / dens / (total / 1000f)).coerceIn(20f, 400f)
+    val dpPerSecond = requestedDpPerSecond.coerceIn(12f, maxDpPerSecond)
+    val timelineWidthPx = ((total / 1000f) * dpPerSecond * dens).coerceAtLeast(1f)
+    val pxPerMs = timelineWidthPx / total
+    val timelineWidth = with(density) { timelineWidthPx.toDp() }
 
+    val rulerH = 24.dp
+    val filmH = 40.dp
+    val subH = 28.dp
+    val voiceH = 54.dp
+    val rulerPx = with(density) { rulerH.toPx() }
+    val filmPx = with(density) { filmH.toPx() }
+    val subPx = with(density) { subH.toPx() }
+    val voicePx = with(density) { voiceH.toPx() }
+    val subTopPx = rulerPx + filmPx
+    val voiceTopPx = subTopPx + subPx
+    val timelineHeight = rulerH + filmH + subH + voiceH
+
+    // ---- data derived from the voice files ----------------------------------------------------
     val voiceSnapshot = voicePaths.toMap()
-    val cachedFileDurations by produceState<Map<Int, Long>>(initialValue = emptyMap(), voiceSnapshot) {
+    val sourceDurations by produceState<Map<Int, Long>>(emptyMap(), voiceSnapshot) {
         value = withContext(Dispatchers.IO) {
             voiceSnapshot.mapValues { (_, path) ->
                 val f = File(path)
@@ -525,205 +621,580 @@ private fun VoiceAlignmentTimeline(
             }
         }
     }
-    val validVoiceIndices = remember(cachedFileDurations) {
-        cachedFileDurations.filterValues { it >= 0L }.keys
+    val waveformCache = remember { ConcurrentHashMap<String, FloatArray>() }
+    val waveforms by produceState<Map<Int, FloatArray>>(emptyMap(), voiceSnapshot) {
+        value = withContext(Dispatchers.IO) {
+            voiceSnapshot.mapValues { (_, path) ->
+                waveformCache.getOrPut(path) { extractWaveformPeaks(File(path), WAVE_PEAKS_PER_SEC) }
+            }
+        }
     }
-    val rulerPaint = remember(density) {
+    val validVoiceIndices = remember(sourceDurations) { sourceDurations.filterValues { it >= 0L }.keys }
+    var filmstrip by remember(videoUri, total) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
+    LaunchedEffect(videoUri, total) {
+        val sourceUri = videoUri ?: run { filmstrip = emptyList(); return@LaunchedEffect }
+        filmstrip = withContext(Dispatchers.IO) { extractTimelineThumbnails(context, sourceUri, total) }
+    }
+
+    // ---- "latest value" holders so long-lived pointer handlers never go stale -------------------
+    val latestCues = rememberUpdatedState(cues)
+    val latestOffsets = rememberUpdatedState(voiceOffsets)
+    val latestTrims = rememberUpdatedState(voiceTrimDurations)
+    val latestStarts = rememberUpdatedState(voiceTrimStarts)
+    val latestSource = rememberUpdatedState(sourceDurations)
+    val latestValid = rememberUpdatedState(validVoiceIndices)
+    val latestSelected = rememberUpdatedState(selectedIndex)
+    val latestTotal = rememberUpdatedState(total)
+    val latestPpm = rememberUpdatedState(pxPerMs)
+    val latestMaxDp = rememberUpdatedState(maxDpPerSecond)
+    val latestPlayer = rememberUpdatedState(exoPlayer)
+    val latestPosition = rememberUpdatedState(positionProvider)
+    val latestOnSeek = rememberUpdatedState(onSeek)
+    val latestOnSelect = rememberUpdatedState(onSelect)
+    val latestOnClipChange = rememberUpdatedState(onClipChange)
+    val latestOnClipCommit = rememberUpdatedState(onClipCommit)
+
+    val driven = remember { intArrayOf(-1) }
+    val userScrolled = remember { booleanArrayOf(false) }
+    val gestureActive = remember { booleanArrayOf(false) }
+    var clipGesture by remember { mutableStateOf(false) }
+    var snapGuideMs by remember { mutableStateOf<Long?>(null) }
+
+    // ---- clip geometry helpers -----------------------------------------------------------------
+    fun sourceMs(i: Int): Long {
+        val fileMs = latestSource.value[i] ?: 0L
+        if (fileMs > 0L) return fileMs
+        val cue = latestCues.value.getOrNull(i) ?: return 1_000L
+        return (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
+    }
+    fun trimStartOf(i: Int): Long =
+        (latestStarts.value[i] ?: 0L).coerceIn(0L, (sourceMs(i) - MIN_CLIP_MS).coerceAtLeast(0L))
+    fun durationOf(i: Int): Long {
+        val room = (sourceMs(i) - trimStartOf(i)).coerceAtLeast(MIN_CLIP_MS)
+        return (latestTrims.value[i] ?: room).coerceIn(MIN_CLIP_MS, room)
+    }
+    fun startOf(i: Int): Long =
+        ((latestCues.value.getOrNull(i)?.startMs ?: 0L) + (latestOffsets.value[i] ?: 0L)).coerceIn(0L, latestTotal.value)
+    fun prevLimit(i: Int): Long {
+        val j = latestValid.value.filter { it < i }.maxOrNull() ?: return 0L
+        return startOf(j) + durationOf(j)
+    }
+    fun nextLimit(i: Int): Long {
+        val j = latestValid.value.filter { it > i }.minOrNull() ?: return latestTotal.value
+        return startOf(j)
+    }
+    fun snapTargets(exclude: Int): List<Long> {
+        val list = ArrayList<Long>()
+        list += 0L
+        list += latestTotal.value
+        list += latestPosition.value()
+        latestValid.value.forEach { j -> if (j != exclude) { list += startOf(j); list += startOf(j) + durationOf(j) } }
+        latestCues.value.forEach { c -> list += c.startMs; list += c.endMs }
+        return list
+    }
+    fun snapValue(value: Long, targets: List<Long>, thresholdMs: Long): Long? =
+        targets.minByOrNull { abs(it - value) }?.takeIf { abs(it - value) <= thresholdMs }
+
+    fun hitTest(x: Float, y: Float): ClipHit? {
+        if (y < voiceTopPx || y > voiceTopPx + voicePx) return null
+        val ppm = latestPpm.value
+        val handlePx = 26f * dens
+        val slackPx = 10f * dens
+        val valid = latestValid.value
+        val sel = latestSelected.value
+        if (sel in valid) {
+            val l = startOf(sel) * ppm
+            val r = (startOf(sel) + durationOf(sel)) * ppm
+            val h = minOf(handlePx, (r - l) / 3f)
+            if (x >= l - slackPx && x <= l + h) return ClipHit(sel, ClipZone.LEFT)
+            if (x >= r - h && x <= r + slackPx) return ClipHit(sel, ClipZone.RIGHT)
+            if (x in l..r) return ClipHit(sel, ClipZone.BODY)
+        }
+        for (i in valid) {
+            if (i == sel) continue
+            val l = startOf(i) * ppm
+            val r = (startOf(i) + durationOf(i)) * ppm
+            if (x in l..r) return ClipHit(i, ClipZone.BODY)
+        }
+        return null
+    }
+    fun subtitleAt(x: Float, y: Float): Int? {
+        if (y < subTopPx || y > voiceTopPx) return null
+        val ms = x / latestPpm.value
+        val i = latestCues.value.indexOfFirst { ms >= it.startMs && ms < it.endMs }
+        return i.takeIf { it >= 0 }
+    }
+
+    fun driveScrollTo(ms: Long) {
+        val px = (ms * latestPpm.value).toInt().coerceIn(0, scroll.maxValue)
+        driven[0] = px
+        scope.launch { scroll.scrollTo(px) }
+    }
+    fun seekInstantly(ms: Long) {
+        val target = ms.coerceIn(0L, latestTotal.value)
+        driveScrollTo(target)
+        latestOnSeek.value(target)
+    }
+
+    // ---- playhead <-> scroll synchronisation -----------------------------------------------------
+    // 1) paused: keep scroll at the playhead position (Prev/Next, tapping a card, zoom changes ...)
+    LaunchedEffect(pxPerMs) {
+        snapshotFlow { latestPosition.value() to scroll.maxValue }.collect { (pos, _) ->
+            if (latestPlayer.value?.isPlaying == true || scroll.isScrollInProgress || gestureActive[0]) return@collect
+            val target = (pos * pxPerMs).toInt().coerceIn(0, scroll.maxValue)
+            if (abs(target - scroll.value) > 1) {
+                driven[0] = target
+                scroll.scrollTo(target)
+            }
+        }
+    }
+    // 2) playing: follow the real player position every frame -> perfectly smooth playhead
+    LaunchedEffect(exoPlayer, pxPerMs) {
+        val player = exoPlayer ?: return@LaunchedEffect
+        while (isActive) {
+            if (player.isPlaying && !scroll.isScrollInProgress && !gestureActive[0]) {
+                val target = (player.currentPosition * pxPerMs).toInt().coerceIn(0, scroll.maxValue)
+                if (target != scroll.value) {
+                    driven[0] = target
+                    scroll.scrollTo(target)
+                }
+                withFrameNanos { }
+            } else {
+                delay(40)
+            }
+        }
+    }
+    // 3) user scrolls / flings: seek while dragging (pauses playback like CapCut)
+    LaunchedEffect(pxPerMs) {
+        snapshotFlow { scroll.value }.collect { value ->
+            if (value == driven[0] || !scroll.isScrollInProgress) return@collect
+            userScrolled[0] = true
+            val ms = (value / pxPerMs).toLong().coerceIn(0L, latestTotal.value)
+            if (abs(ms - latestPosition.value()) > 16L) {
+                latestPlayer.value?.let { if (it.isPlaying) it.pause() }
+                latestOnSeek.value(ms)
+            }
+        }
+    }
+    LaunchedEffect(Unit) {
+        snapshotFlow { scroll.isScrollInProgress }.collect { inProgress ->
+            if (!inProgress && userScrolled[0]) {
+                userScrolled[0] = false
+                val ms = (scroll.value / latestPpm.value).toLong().coerceIn(0L, latestTotal.value)
+                if (abs(ms - latestPosition.value()) > 8L) latestOnSeek.value(ms)
+            }
+        }
+    }
+
+    // ---- paints -------------------------------------------------------------------------------
+    val rulerPaint = remember(dens) {
         android.graphics.Paint().apply {
             color = android.graphics.Color.rgb(154, 162, 181)
-            textSize = 9f * density.density
+            textSize = 9f * dens
             isAntiAlias = true
         }
     }
-    val subLabelPaint = remember(density) {
+    val clipLabelPaint = remember(dens) {
         android.graphics.Paint().apply {
             color = android.graphics.Color.WHITE
-            textSize = 10f * density.density
+            textSize = 10f * dens
             isFakeBoldText = true
             isAntiAlias = true
         }
     }
-    val waveformPath = remember { Path() }
-
-    fun availableClipDuration(index: Int): Long {
-        val cueDuration = (cues.getOrNull(index)?.endMs ?: 0L) - (cues.getOrNull(index)?.startMs ?: 0L)
-        val fileDuration = cachedFileDurations[index] ?: 0L
-        return (fileDuration.takeIf { it > 0L } ?: cueDuration).coerceAtLeast(1_000L)
+    val subtitlePaint = remember(dens) {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 11f * dens
+            isAntiAlias = true
+        }
     }
+    val hintPaint = remember(dens) {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(125, 132, 152)
+            textSize = 10f * dens
+            isAntiAlias = true
+        }
+    }
+
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("VOICE ALIGNMENT · drag each clip left / right", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            Text("VOICE ALIGNMENT", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            TextButton(
+                onClick = { requestedDpPerSecond = (dpPerSecond / 1.4f).coerceAtLeast(12f) },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) { Text("−", color = Color.White, fontSize = 16.sp) }
+            TextButton(
+                onClick = { requestedDpPerSecond = (dpPerSecond * 1.4f).coerceAtMost(maxDpPerSecond) },
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)
+            ) { Text("+", color = Color.White, fontSize = 16.sp) }
             TextButton(onClick = onToggleVisibility, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
                 Text("Hide", color = Color(0xFFB7C0D8), fontSize = 10.sp)
             }
         }
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.width(48.dp).height(timelineHeight), verticalArrangement = Arrangement.Bottom) {
-                Spacer(Modifier.height(rulerHeight + filmstripHeight))
-                Text("V1", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
-                Text("V2", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+            Column(Modifier.width(44.dp).height(timelineHeight)) {
+                Spacer(Modifier.height(rulerH + filmH))
+                Box(Modifier.height(subH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    Text("Sub", color = Color(0xFFB9A6F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
+                Box(Modifier.height(voiceH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                    Text("Voice", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                }
             }
             BoxWithConstraints(Modifier.weight(1f).height(timelineHeight)) {
                 val viewportWidth = maxWidth
-                var suppressScrollSeek by remember { mutableStateOf(false) }
-                LaunchedEffect(positionMs, timelineWidthPx, total, scroll.maxValue) {
-                    val target = (positionMs.toFloat() / total * timelineWidthPx).toInt().coerceIn(0, scroll.maxValue)
-                    if (!timelineGestureActive && !scroll.isScrollInProgress && kotlin.math.abs(scroll.value - target) > 4) {
-                        suppressScrollSeek = true
-                        scroll.scrollTo(target)
-                        suppressScrollSeek = false
-                    }
-                }
-                LaunchedEffect(timelineWidthPx, total) {
-                    snapshotFlow { scroll.value }.collectLatest { value ->
-                        if (!suppressScrollSeek && !latestTimelineGestureActive.value) {
-                            val current = (value.toFloat() / timelineWidthPx * total).toLong().coerceIn(0L, total)
-                            if (kotlin.math.abs(current - latestPositionMs.value) > 40L) onSeek(current)
-                        }
-                    }
-                }
                 Box(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxSize().horizontalScroll(scroll, enabled = !timelineGestureActive), verticalAlignment = Alignment.Top) {
+                    Row(
+                        Modifier.fillMaxSize().horizontalScroll(scroll, enabled = !clipGesture),
+                        verticalAlignment = Alignment.Top
+                    ) {
                         Spacer(Modifier.width(viewportWidth * .5f))
-                        Box(Modifier.width(timelineWidth).height(timelineHeight)
-                .pointerInput(total) {
-                    detectTapGestures { offset -> onSeek((offset.x / timelineWidthPx * total).toLong().coerceIn(0L, total)) }
-                }
-                .pointerInput(total, voicePaths) {
-                    var draggingIndex = -1
-                    var trimmingIndex = -1
-                    var scrubbing = false
-                    var scrubPositionMs = positionMs
-                    var scrubStartScroll = 0
-                    var scrubDragX = 0f
-                        detectDragGestures(
-                            onDragStart = { offset ->
-                                timelineGestureActive = true
-                                val lane = ((offset.y - rulerHeightPx - filmstripHeightPx) / laneHeightPx).toInt()
-                            draggingIndex = cues.indices.firstOrNull { index ->
-                                if (lane !in 0..1 || index % 2 != lane || index !in validVoiceIndices) return@firstOrNull false
-                                val timingOffset = latestVoiceOffsets.value[index] ?: 0L
-                                val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
-                                val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
-                                val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
-                                offset.x in (clipLeft - 12f)..(clipRight + 12f)
-                            } ?: -1
-                            trimmingIndex = if (draggingIndex >= 0) {
-                                val index = draggingIndex
-                                val timingOffset = latestVoiceOffsets.value[index] ?: 0L
-                                val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
-                                val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
-                                if (offset.x >= clipRight - 24f) index else -1
-                            } else -1
-                            scrubbing = draggingIndex < 0
-                            scrubPositionMs = latestPositionMs.value
-                            scrubStartScroll = scroll.value
-                            scrubDragX = 0f
-                        },
-                        onDrag = { change, dragAmount ->
-                            change.consume()
-                            if (scrubbing) {
-                                scrubDragX += dragAmount.x
-                                val targetScroll = (scrubStartScroll - scrubDragX).toInt().coerceIn(0, scroll.maxValue)
-                                scroll.dispatchRawDelta(targetScroll - scroll.value.toFloat())
-                                scrubPositionMs = (scroll.value.toFloat() / timelineWidthPx * total).toLong().coerceIn(0L, total)
-                                onSeek(scrubPositionMs)
-                            } else if (trimmingIndex >= 0) {
-                                val index = trimmingIndex
-                                val maxDuration = availableClipDuration(index)
-                                val currentDuration = latestVoiceTrimDurations.value[index] ?: maxDuration
-                                val minimumDuration = minOf(2_000L, maxDuration)
-                                val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
-                                onTrimDurationChange(index, (currentDuration + deltaMs).coerceIn(minimumDuration, maxDuration))
-                            } else if (draggingIndex >= 0) {
-                                val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
-                                onOffsetChange(draggingIndex, (latestVoiceOffsets.value[draggingIndex] ?: 0L) + deltaMs)
+                        Box(
+                            Modifier.width(timelineWidth).height(timelineHeight)
+                                // pinch to zoom
+                                .pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        do {
+                                            val event = awaitPointerEvent(PointerEventPass.Initial)
+                                            if (event.changes.size >= 2) {
+                                                val zoomChange = event.calculateZoom()
+                                                if (zoomChange != 1f && zoomChange > 0f) {
+                                                    requestedDpPerSecond = (requestedDpPerSecond * zoomChange).coerceIn(12f, latestMaxDp.value)
+                                                    event.changes.forEach { it.consume() }
+                                                }
+                                            }
+                                        } while (event.changes.any { it.pressed })
+                                    }
+                                }
+                                // tap = instant seek / select, clip drag + trim
+                                .pointerInput(Unit) {
+                                    val slop = viewConfiguration.touchSlop
+                                    awaitEachGesture {
+                                        val down = awaitFirstDown(requireUnconsumed = false)
+                                        val hit = hitTest(down.position.x, down.position.y)
+                                        if (hit == null) {
+                                            val subIndex = subtitleAt(down.position.x, down.position.y)
+                                            var moved = false
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (event.changes.size > 1) moved = true
+                                                if ((change.position - down.position).getDistance() > slop) moved = true
+                                                if (!change.pressed) {
+                                                    if (!moved) {
+                                                        if (subIndex != null) {
+                                                            latestOnSelect.value(subIndex)
+                                                            seekInstantly(latestCues.value[subIndex].startMs)
+                                                        } else {
+                                                            seekInstantly((down.position.x / latestPpm.value).toLong())
+                                                        }
+                                                    }
+                                                    break
+                                                }
+                                            }
+                                            return@awaitEachGesture
+                                        }
+
+                                        // ---- gesture on a voice clip ----
+                                        val index = hit.index
+                                        latestPlayer.value?.let { if (it.isPlaying) it.pause() }
+                                        gestureActive[0] = true
+                                        clipGesture = true
+                                        latestOnSelect.value(index)
+                                        val cueStart = latestCues.value[index].startMs
+                                        val s0 = startOf(index)
+                                        val t0 = trimStartOf(index)
+                                        val d0 = durationOf(index)
+                                        val lo = prevLimit(index)
+                                        val hi = nextLimit(index)
+                                        val targets = snapTargets(index)
+                                        val thresholdMs = (10f * dens / latestPpm.value).toLong().coerceAtLeast(1L)
+                                        var dragging = false
+                                        var anchorX = 0f
+                                        var lastGuide: Long? = null
+                                        try {
+                                            while (true) {
+                                                val event = awaitPointerEvent()
+                                                val change = event.changes.firstOrNull { it.id == down.id } ?: break
+                                                if (event.changes.size > 1 || !change.pressed) break
+                                                if (!dragging && abs(change.position.x - down.position.x) > slop) {
+                                                    dragging = true
+                                                    anchorX = change.position.x
+                                                    haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                }
+                                                if (!dragging) continue
+                                                change.consume()
+                                                val dxMs = ((change.position.x - anchorX) / latestPpm.value).toLong()
+                                                var guide: Long? = null
+                                                when (hit.zone) {
+                                                    ClipZone.BODY -> {
+                                                        val raw = s0 + dxMs
+                                                        val a = snapValue(raw, targets, thresholdMs)
+                                                        val b = snapValue(raw + d0, targets, thresholdMs)?.let { it - d0 }
+                                                        val pick = listOfNotNull(a, b).minByOrNull { abs(it - raw) }
+                                                        val ns = clampTo(pick ?: raw, lo, hi - d0)
+                                                        if (pick != null && pick == ns) guide = if (a != null && pick == a) ns else ns + d0
+                                                        latestOnClipChange.value(index, ns - cueStart, t0, d0)
+                                                    }
+                                                    ClipZone.LEFT -> {
+                                                        val end0 = s0 + d0
+                                                        val raw = s0 + dxMs
+                                                        val sn = snapValue(raw, targets, thresholdMs)
+                                                        val ns = clampTo(sn ?: raw, maxOf(lo, s0 - t0), end0 - MIN_CLIP_MS)
+                                                        if (sn != null && sn == ns) guide = ns
+                                                        latestOnClipChange.value(index, ns - cueStart, t0 + (ns - s0), end0 - ns)
+                                                    }
+                                                    ClipZone.RIGHT -> {
+                                                        val raw = s0 + d0 + dxMs
+                                                        val sn = snapValue(raw, targets, thresholdMs)
+                                                        val ne = clampTo(sn ?: raw, s0 + MIN_CLIP_MS, minOf(hi, s0 + (sourceMs(index) - t0)))
+                                                        if (sn != null && sn == ne) guide = ne
+                                                        latestOnClipChange.value(index, s0 - cueStart, t0, ne - s0)
+                                                    }
+                                                }
+                                                if (guide != null && guide != lastGuide) haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                                lastGuide = guide
+                                                snapGuideMs = guide
+                                            }
+                                        } finally {
+                                            gestureActive[0] = false
+                                            clipGesture = false
+                                            snapGuideMs = null
+                                            if (dragging) latestOnClipCommit.value()
+                                        }
+                                    }
+                                }
+                        ) {
+                            Canvas(Modifier.fillMaxSize()) {
+                                val ppm = size.width / total
+                                val rulerPaintLocal = rulerPaint
+                                // ---------- ruler + filmstrip background ----------
+                                drawRect(Color(0xFF202636), Offset(0f, 0f), Size(size.width, rulerPx + filmPx))
+                                val stepsMs = longArrayOf(100, 200, 500, 1_000, 2_000, 5_000, 10_000, 15_000, 30_000, 60_000, 120_000, 300_000)
+                                val minLabelPx = 64f * dens
+                                val labelStep = stepsMs.firstOrNull { it * ppm >= minLabelPx } ?: stepsMs.last()
+                                val minorStep = (labelStep / 5L).coerceAtLeast(1L)
+                                var tickMs = 0L
+                                while (tickMs <= total) {
+                                    val x = tickMs * ppm
+                                    val major = tickMs % labelStep == 0L
+                                    drawLine(
+                                        if (major) Color(0xFF9AA2B5) else Color(0xFF5E667B),
+                                        Offset(x, rulerPx - if (major) 9f * dens else 4f * dens), Offset(x, rulerPx), 1f
+                                    )
+                                    if (major) drawContext.canvas.nativeCanvas.drawText(formatRulerTime(tickMs, labelStep < 1_000L), x + 3f * dens, rulerPx - 11f * dens, rulerPaintLocal)
+                                    tickMs += minorStep
+                                }
+                                if (filmstrip.isEmpty()) {
+                                    drawRect(Color(0xFF151A26), Offset(0f, rulerPx), Size(size.width, filmPx))
+                                } else {
+                                    val thumbWidth = size.width / filmstrip.size.toFloat()
+                                    filmstrip.forEachIndexed { thumbIndex, thumbnail ->
+                                        drawImage(thumbnail, dstOffset = IntOffset((thumbIndex * thumbWidth).toInt(), rulerPx.toInt()), dstSize = IntSize(thumbWidth.toInt().coerceAtLeast(1) + 1, filmPx.toInt()))
+                                    }
+                                }
+
+                                // ---------- subtitle lane ----------
+                                drawRect(Color(0xFF181D2A), Offset(0f, subTopPx), Size(size.width, subPx))
+                                cues.forEachIndexed { index, cue ->
+                                    val left = cue.startMs * ppm
+                                    val right = cue.endMs * ppm
+                                    val blockTop = subTopPx + 3f * dens
+                                    val blockH = subPx - 6f * dens
+                                    val selected = index == selectedIndex
+                                    drawRoundRect(
+                                        if (selected) SubtitleBlockSelected else SubtitleBlockColor,
+                                        Offset(left + 0.5f * dens, blockTop), Size((right - left - 1f * dens).coerceAtLeast(2f), blockH), CornerRadius(5f * dens, 5f * dens)
+                                    )
+                                    if (selected) drawRoundRect(Color.White, Offset(left + 0.5f * dens, blockTop), Size((right - left - 1f * dens).coerceAtLeast(2f), blockH), CornerRadius(5f * dens, 5f * dens), style = Stroke(width = 1.5f * dens))
+                                    clipRect(left, blockTop, right, blockTop + blockH) {
+                                        drawContext.canvas.nativeCanvas.drawText(cue.text.replace('\n', ' '), left + 6f * dens, blockTop + blockH / 2f + 4f * dens, subtitlePaint)
+                                    }
+                                }
+
+                                // ---------- voice lane ----------
+                                drawRect(Color(0xFF1C2232), Offset(0f, voiceTopPx), Size(size.width, voicePx))
+                                if (voicePaths.isEmpty()) {
+                                    drawContext.canvas.nativeCanvas.drawText("Record a subtitle voice — its clip appears here", 8f * dens, voiceTopPx + voicePx / 2f + 4f * dens, hintPaint)
+                                }
+                                cues.forEachIndexed { index, cue ->
+                                    if (index !in validVoiceIndices) return@forEachIndexed
+                                    val start = ((cue.startMs + (voiceOffsets[index] ?: 0L)).coerceIn(0L, total))
+                                    val srcMs = (sourceDurations[index] ?: 0L).takeIf { it > 0L } ?: (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
+                                    val trimStart = (voiceTrimStarts[index] ?: 0L).coerceIn(0L, (srcMs - MIN_CLIP_MS).coerceAtLeast(0L))
+                                    val room = (srcMs - trimStart).coerceAtLeast(MIN_CLIP_MS)
+                                    val duration = (voiceTrimDurations[index] ?: room).coerceIn(MIN_CLIP_MS, room)
+                                    val left = start * ppm
+                                    val right = ((start + duration) * ppm).coerceAtLeast(left + 22f * dens)
+                                    val top = voiceTopPx + 4f * dens
+                                    val clipH = voicePx - 8f * dens
+                                    val selected = index == selectedIndex
+                                    val clipSize = Size(right - left, clipH)
+                                    val corner = CornerRadius(6f * dens, 6f * dens)
+                                    drawRoundRect(if (selected) VoiceClipSelected else VoiceClipColor, Offset(left, top), clipSize, corner)
+
+                                    // real waveform
+                                    val peaks = waveforms[index]
+                                    val barW = 2f * dens
+                                    val step = 3.5f * dens
+                                    val centerY = top + clipH * 0.60f
+                                    val maxHalf = clipH * 0.30f
+                                    var bx = left + 4f * dens
+                                    val endX = right - 4f * dens
+                                    while (bx < endX) {
+                                        val peak = if (peaks != null && peaks.isNotEmpty()) {
+                                            val t0 = trimStart + ((bx - left) / ppm)
+                                            val t1 = trimStart + ((bx + step - left) / ppm)
+                                            val i0 = (t0 * WAVE_PEAKS_PER_SEC / 1000f).toInt().coerceIn(0, peaks.size - 1)
+                                            val i1 = (t1 * WAVE_PEAKS_PER_SEC / 1000f).toInt().coerceIn(i0, peaks.size - 1)
+                                            var m = 0f
+                                            for (k in i0..i1) if (peaks[k] > m) m = peaks[k]
+                                            m
+                                        } else 0.25f
+                                        val h = (1.5f * dens + peak * maxHalf).coerceAtMost(maxHalf)
+                                        drawLine(WaveColor, Offset(bx, centerY - h), Offset(bx, centerY + h), barW, StrokeCap.Round)
+                                        bx += step
+                                    }
+                                    clipRect(left, top, right, top + clipH) {
+                                        drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1}", left + 8f * dens, top + 13f * dens, clipLabelPaint)
+                                    }
+
+                                    if (selected) {
+                                        drawRoundRect(Color.White, Offset(left, top), clipSize, corner, style = Stroke(width = 1.5f * dens))
+                                        val handleW = 10f * dens
+                                        drawRoundRect(Color.White, Offset(left, top), Size(handleW, clipH), CornerRadius(4f * dens, 4f * dens))
+                                        drawRoundRect(Color.White, Offset(right - handleW, top), Size(handleW, clipH), CornerRadius(4f * dens, 4f * dens))
+                                        val gripColor = Color(0xFF17343B)
+                                        drawLine(gripColor, Offset(left + handleW / 2f, top + clipH * .3f), Offset(left + handleW / 2f, top + clipH * .7f), 1.6f * dens, StrokeCap.Round)
+                                        drawLine(gripColor, Offset(right - handleW / 2f, top + clipH * .3f), Offset(right - handleW / 2f, top + clipH * .7f), 1.6f * dens, StrokeCap.Round)
+                                    }
+                                }
+
+                                // ---------- snap guide ----------
+                                snapGuideMs?.let { g ->
+                                    val gx = g * ppm
+                                    drawLine(SnapColor, Offset(gx, 0f), Offset(gx, size.height), 1.5f * dens)
+                                }
                             }
-                        },
-                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; timelineGestureActive = false },
-                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; timelineGestureActive = false }
-                    )
-                }) {
-                Canvas(Modifier.fillMaxSize()) {
-                    drawRect(Color(0xFF202636), androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Size(size.width, rulerHeightPx + filmstripHeightPx))
-
-                    val tickStepMs = 2_000L
-                    var tickMs = 0L
-                    while (tickMs <= total) {
-                        val tickX = size.width * tickMs / total
-                        drawLine(Color(0xFF7B849A), androidx.compose.ui.geometry.Offset(tickX, rulerHeightPx - 7f), androidx.compose.ui.geometry.Offset(tickX, rulerHeightPx), 1f)
-                        drawContext.canvas.nativeCanvas.drawText(formatDubbingTime(tickMs), tickX + 3f, rulerHeightPx - 9f, rulerPaint)
-                        tickMs += tickStepMs
-                    }
-                    if (filmstrip.isEmpty()) {
-                        drawRect(Color(0xFF151A26), androidx.compose.ui.geometry.Offset(0f, rulerHeightPx), androidx.compose.ui.geometry.Size(size.width, filmstripHeightPx))
-                    } else {
-                        val thumbWidth = size.width / filmstrip.size.toFloat()
-                        filmstrip.forEachIndexed { thumbIndex, thumbnail ->
-                            drawImage(thumbnail, dstOffset = IntOffset((thumbIndex * thumbWidth).toInt(), rulerHeightPx.toInt()), dstSize = IntSize(thumbWidth.toInt().coerceAtLeast(1), filmstripHeightPx.toInt()))
                         }
-                    }
-                    drawLine(Color(0xFF0C111A), androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx), androidx.compose.ui.geometry.Offset(size.width, rulerHeightPx + filmstripHeightPx), 1f)
-                    repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx + lane * laneHeightPx + 3f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 5f), CornerRadius(4f, 4f)) }
-                    cues.forEachIndexed { index, cue ->
-                        if (index in validVoiceIndices) {
-                            val offset = voiceOffsets[index] ?: 0L
-                            val duration = voiceTrimDurations[index] ?: availableClipDuration(index)
-                            val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
-                            val right = (size.width * (cue.startMs + offset + duration).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
-                            val top = rulerHeightPx + filmstripHeightPx + (index % 2) * laneHeightPx + 5f
-                            val clipHeight = laneHeightPx - 10f
-                            val clipSize = androidx.compose.ui.geometry.Size(right - left, clipHeight)
-                            val clipOffset = androidx.compose.ui.geometry.Offset(left, top)
-                            drawRoundRect(Color(0xFF124E5B), clipOffset, clipSize, CornerRadius(6f, 6f))
-
-                            val waveform = waveformPath.apply { reset() }
-                            val waveformLeft = left + 5f
-                            val waveformRight = right - 5f
-                            val waveformBottom = top + clipHeight - 5f
-                            val waveformWidth = (waveformRight - waveformLeft).coerceAtLeast(8f)
-                            val waveformTop = top + clipHeight - 14f
-                            val segment = waveformWidth / 3f
-                            waveform.moveTo(waveformLeft, waveformBottom)
-                            waveform.lineTo(waveformLeft, waveformTop + 5f)
-                            waveform.cubicTo(waveformLeft + segment * .25f, waveformTop - 1f, waveformLeft + segment * .35f, waveformTop - 1f, waveformLeft + segment * .5f, waveformTop + 5f)
-                            waveform.cubicTo(waveformLeft + segment * .68f, waveformTop + 12f, waveformLeft + segment * .82f, waveformTop + 12f, waveformLeft + segment, waveformTop + 4f)
-                            waveform.cubicTo(waveformLeft + segment * 1.18f, waveformTop - 3f, waveformLeft + segment * 1.34f, waveformTop - 3f, waveformLeft + segment * 1.5f, waveformTop + 5f)
-                            waveform.cubicTo(waveformLeft + segment * 1.68f, waveformTop + 12f, waveformLeft + segment * 1.84f, waveformTop + 12f, waveformLeft + segment * 2f, waveformTop + 4f)
-                            waveform.cubicTo(waveformLeft + segment * 2.18f, waveformTop - 2f, waveformLeft + segment * 2.34f, waveformTop - 2f, waveformLeft + segment * 2.5f, waveformTop + 5f)
-                            waveform.cubicTo(waveformLeft + segment * 2.7f, waveformTop + 12f, waveformRight - 4f, waveformTop + 10f, waveformRight, waveformTop + 4f)
-                            waveform.lineTo(waveformRight, waveformBottom)
-                            waveform.close()
-                            drawPath(waveform, Color(0xFF26C6DA))
-
-                            val iconX = left + 10f
-                            val iconTop = top + 2f
-                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX, iconTop + 2f), androidx.compose.ui.geometry.Offset(iconX, iconTop + 9f), 2f)
-                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop), androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop + 11f), 2f)
-                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 3f), androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 8f), 2f)
-                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1}", left + 22f, top + 12f, subLabelPaint)
-
-                            if (index == selectedIndex) {
-                                drawRoundRect(Color.White, clipOffset, clipSize, CornerRadius(4f, 4f), style = Stroke(width = 1.5f))
-                                val handleWidth = 8f
-                                drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
-                                drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(right - handleWidth, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
-                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + 7f), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + clipHeight - 7f), 2f)
-                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + 7f), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + clipHeight - 7f), 2f)
-                            }
-                        }
-                    }
-                }
-            }
                         Spacer(Modifier.width(viewportWidth * .5f))
                     }
+                    // playhead
                     Box(Modifier.align(Alignment.Center).zIndex(20f).width(2.dp).fillMaxHeight().background(Color.White))
+                    Box(Modifier.align(Alignment.TopCenter).zIndex(21f).size(9.dp).background(Color.White, CircleShape))
                 }
             }
         }
-        Text(if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in V1/V2." else "Drag the clip body to move · drag the right white handle to trim · minimum 2 seconds", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(
+            if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in the Voice track."
+            else "Tap a clip to select · drag to move · drag white handles to trim · pinch to zoom",
+            color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
+        )
     }
 }
+
+private fun formatRulerTime(ms: Long, tenths: Boolean): String {
+    val totalSeconds = ms / 1000L
+    val minutes = totalSeconds / 60L
+    val seconds = totalSeconds % 60L
+    return if (tenths) String.format(java.util.Locale.US, "%d:%02d.%d", minutes, seconds, (ms % 1000L) / 100L)
+    else String.format(java.util.Locale.US, "%d:%02d", minutes, seconds)
+}
+
+private fun videoDurationOf(context: android.content.Context, uri: Uri): Long {
+    val retriever = MediaMetadataRetriever()
+    return try {
+        retriever.setDataSource(context, uri)
+        retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
+    } catch (_: Exception) {
+        0L
+    } finally {
+        runCatching { retriever.release() }
+    }
+}
+
+/** Decodes the voice file and returns normalised (0..1) peak amplitudes, [peaksPerSecond] values per second. */
+private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
+    val extractor = MediaExtractor()
+    var codec: MediaCodec? = null
+    return try {
+        extractor.setDataSource(file.absolutePath)
+        val trackIndex = (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: return FloatArray(0)
+        extractor.selectTrack(trackIndex)
+        val format = extractor.getTrackFormat(trackIndex)
+        val mime = format.getString(MediaFormat.KEY_MIME) ?: return FloatArray(0)
+        var sampleRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) format.getInteger(MediaFormat.KEY_SAMPLE_RATE) else 44_100
+        var channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) format.getInteger(MediaFormat.KEY_CHANNEL_COUNT) else 1
+        val decoder = MediaCodec.createDecoderByType(mime)
+        codec = decoder
+        decoder.configure(format, null, null, 0)
+        decoder.start()
+        val info = MediaCodec.BufferInfo()
+        val peaks = ArrayList<Float>()
+        var samplesPerPeak = (sampleRate * channels / peaksPerSecond).coerceAtLeast(1)
+        var counted = 0
+        var currentMax = 0
+        var inputDone = false
+        var outputDone = false
+        var guard = 0
+        while (!outputDone && guard++ < 400_000) {
+            if (!inputDone) {
+                val inIndex = decoder.dequeueInputBuffer(5_000L)
+                if (inIndex >= 0) {
+                    val buffer = decoder.getInputBuffer(inIndex)
+                    val size = if (buffer != null) extractor.readSampleData(buffer, 0) else -1
+                    if (size < 0) {
+                        decoder.queueInputBuffer(inIndex, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                        inputDone = true
+                    } else {
+                        decoder.queueInputBuffer(inIndex, 0, size, extractor.sampleTime, 0)
+                        extractor.advance()
+                    }
+                }
+            }
+            val outIndex = decoder.dequeueOutputBuffer(info, 5_000L)
+            if (outIndex >= 0) {
+                val out = decoder.getOutputBuffer(outIndex)
+                if (out != null && info.size > 0) {
+                    out.position(info.offset)
+                    out.limit(info.offset + info.size)
+                    val shorts = out.order(ByteOrder.nativeOrder()).asShortBuffer()
+                    while (shorts.hasRemaining()) {
+                        val v = abs(shorts.get().toInt())
+                        if (v > currentMax) currentMax = v
+                        counted++
+                        if (counted >= samplesPerPeak) {
+                            peaks.add(currentMax / 32768f)
+                            currentMax = 0
+                            counted = 0
+                        }
+                    }
+                }
+                decoder.releaseOutputBuffer(outIndex, false)
+                if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+            } else if (outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED) {
+                val outFormat = decoder.outputFormat
+                if (outFormat.containsKey(MediaFormat.KEY_SAMPLE_RATE)) sampleRate = outFormat.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                if (outFormat.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) channels = outFormat.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                samplesPerPeak = (sampleRate * channels / peaksPerSecond).coerceAtLeast(1)
+            }
+        }
+        if (counted > 0) peaks.add(currentMax / 32768f)
+        val maxPeak = peaks.maxOrNull() ?: 0f
+        if (maxPeak <= 0f) FloatArray(peaks.size) else FloatArray(peaks.size) { kotlin.math.sqrt(peaks[it] / maxPeak) }
+    } catch (_: Exception) {
+        FloatArray(0)
+    } finally {
+        runCatching { codec?.stop() }
+        runCatching { codec?.release() }
+        runCatching { extractor.release() }
+    }
+}
+
 
 @Composable
 private fun SubtitleVoiceCard(
@@ -812,7 +1283,7 @@ private fun extractTimelineThumbnails(context: android.content.Context, uri: Uri
     val retriever = MediaMetadataRetriever()
     return runCatching {
         retriever.setDataSource(context, uri)
-        val count = 14
+        val count = (totalMs / 2_000L).toInt().coerceIn(8, 36)
         (0 until count).mapNotNull { index ->
             val timeMs = if (count <= 1) 0L else (totalMs * index / (count - 1)).coerceAtLeast(0L)
             retriever.getFrameAtTime(timeMs * 1_000L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { source ->

@@ -32,3 +32,12 @@ Open the repository in Android Studio (AGP 8.7.3, Kotlin 2.0.21, JDK 17) and bui
 The build creates one universal debug APK at `app/build/outputs/apk/debug/app-debug.apk`.
 
 The app requests the Android `RECORD_AUDIO` permission when the first subtitle voice is recorded. Recordings are stored in the app's private files directory and are restored with the saved draft.
+
+## Voice timeline (CapCut-style)
+
+- Fixed white playhead; the timeline scrolls (with fling) under it. Tap ruler / filmstrip / empty lane to jump instantly; dragging scrubs and pauses playback.
+- Pinch or use `−` / `+` to zoom. Ruler ticks and labels adapt to the zoom level.
+- Subtitle track (tap a block to select + jump) and a Voice track with real audio waveforms.
+- Voice clips: tap to select, drag to move, drag the white handles to trim the start or the end (non-destructive; original recording is kept). Magnetic snapping to the playhead, other clips and subtitle edges with a haptic tick.
+- Clips cannot overlap their neighbours, so preview and export always match.
+- Scrub seeks use keyframe seeking for speed, then an exact seek once the finger rests.
