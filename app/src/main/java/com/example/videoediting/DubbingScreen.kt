@@ -511,7 +511,7 @@ private fun VoiceAlignmentTimeline(
                 var suppressScrollSeek by remember { mutableStateOf(false) }
                 LaunchedEffect(positionMs, timelineWidthPx, total, scroll.maxValue) {
                     val target = (positionMs.toFloat() / total * timelineWidthPx).toInt().coerceIn(0, scroll.maxValue)
-                    if (kotlin.math.abs(scroll.value - target) > 2) {
+                    if (!timelineGestureActive && kotlin.math.abs(scroll.value - target) > 2) {
                         suppressScrollSeek = true
                         scroll.animateScrollTo(target)
                         suppressScrollSeek = false
@@ -537,6 +537,8 @@ private fun VoiceAlignmentTimeline(
                     var trimmingIndex = -1
                     var scrubbing = false
                     var scrubPositionMs = positionMs
+                    var scrubStartScroll = 0
+                    var scrubDragX = 0f
                         detectDragGestures(
                             onDragStart = { offset ->
                                 timelineGestureActive = true
@@ -558,12 +560,16 @@ private fun VoiceAlignmentTimeline(
                             } else -1
                             scrubbing = draggingIndex < 0
                             scrubPositionMs = latestPositionMs.value
+                            scrubStartScroll = scroll.value
+                            scrubDragX = 0f
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
                             if (scrubbing) {
-                                val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
-                                scrubPositionMs = (scrubPositionMs + deltaMs).coerceIn(0L, total)
+                                scrubDragX += dragAmount.x
+                                val targetScroll = (scrubStartScroll - scrubDragX).toInt().coerceIn(0, scroll.maxValue)
+                                scroll.dispatchRawDelta(targetScroll - scroll.value.toFloat())
+                                scrubPositionMs = (scroll.value.toFloat() / timelineWidthPx * total).toLong().coerceIn(0L, total)
                                 onSeek(scrubPositionMs)
                             } else if (trimmingIndex >= 0) {
                                 val index = trimmingIndex
