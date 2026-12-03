@@ -31,8 +31,14 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -51,8 +57,12 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -157,8 +167,13 @@ private fun EditorScreen() {
         }
         true
     }
-    var savedLogo by remember(logoPrefsInitialized) { mutableStateOf(readValidLogo(prefs)) }
-    val bundledLogo = remember(context) { runCatching { copyBundledLogo(context) }.getOrNull() }
+    var savedLogo by remember(logoPrefsInitialized) { mutableStateOf<File?>(null) }
+    LaunchedEffect(logoPrefsInitialized) {
+        savedLogo = withContext(Dispatchers.IO) { readValidLogo(prefs) }
+    }
+    val bundledLogo by produceState<File?>(initialValue = null, context) {
+        value = withContext(Dispatchers.IO) { runCatching { copyBundledLogo(context) }.getOrNull() }
+    }
     val activeLogo = savedLogo ?: bundledLogo
     var editingPresets by remember { mutableStateOf(loadEditingPresets(prefs)) }
     val savedDraftSubtitleScript = remember { prefs.getString("draft_subtitle_script", "") ?: "" }
@@ -259,25 +274,28 @@ private fun EditorScreen() {
     LaunchedEffect(videoUri, audioUri, mirror, zoom, warmEnabled, warmAmount, muteOriginal, videoAudioVolume,
         replacementAudioEnabled, replacementAudioVolume, blurEnabled, blurRect, blurStrength, scrollingCaption,
         subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, voiceTracks, voiceOffsets, voiceTrimDurations) {
-        prefs.edit()
-            .putString("draft_video_uri", videoUri?.toString())
-            .putString("draft_audio_uri", audioUri?.toString())
-            .putBoolean("draft_mirror", mirror).putFloat("draft_zoom", zoom)
-            .putBoolean("draft_warm_enabled", warmEnabled).putFloat("draft_warm_amount", warmAmount)
-            .putBoolean("draft_mute_original", muteOriginal).putFloat("draft_video_volume", videoAudioVolume)
-            .putBoolean("draft_audio_enabled", replacementAudioEnabled).putFloat("draft_audio_volume", replacementAudioVolume)
-            .putBoolean("draft_blur_enabled", blurEnabled)
-            .putFloat("draft_blur_x", blurRect.x).putFloat("draft_blur_y", blurRect.y)
-            .putFloat("draft_blur_w", blurRect.w).putFloat("draft_blur_h", blurRect.h)
-            .putFloat("draft_blur_strength", blurStrength)
-            .putString("draft_scrolling_caption", scrollingCaption)
-            .putString("draft_subtitle_script", subtitleScript).putFloat("draft_subtitle_offset", subtitleOffsetMs)
-            .putFloat("draft_subtitle_font", subtitleFontSp).putString("draft_subtitle_color", subtitleColorHex)
-            .putFloat("draft_subtitle_x", subtitlePositionX).putFloat("draft_subtitle_y", subtitlePositionY)
-            .putString("draft_voice_tracks", voiceTracksToJson(voiceTracks))
-            .putString("draft_voice_offsets", voiceOffsetsToJson(voiceOffsets))
-            .putString("draft_voice_trim_durations", voiceTrimDurationsToJson(voiceTrimDurations))
-            .apply()
+        delay(280)
+        withContext(Dispatchers.IO) {
+            prefs.edit()
+                .putString("draft_video_uri", videoUri?.toString())
+                .putString("draft_audio_uri", audioUri?.toString())
+                .putBoolean("draft_mirror", mirror).putFloat("draft_zoom", zoom)
+                .putBoolean("draft_warm_enabled", warmEnabled).putFloat("draft_warm_amount", warmAmount)
+                .putBoolean("draft_mute_original", muteOriginal).putFloat("draft_video_volume", videoAudioVolume)
+                .putBoolean("draft_audio_enabled", replacementAudioEnabled).putFloat("draft_audio_volume", replacementAudioVolume)
+                .putBoolean("draft_blur_enabled", blurEnabled)
+                .putFloat("draft_blur_x", blurRect.x).putFloat("draft_blur_y", blurRect.y)
+                .putFloat("draft_blur_w", blurRect.w).putFloat("draft_blur_h", blurRect.h)
+                .putFloat("draft_blur_strength", blurStrength)
+                .putString("draft_scrolling_caption", scrollingCaption)
+                .putString("draft_subtitle_script", subtitleScript).putFloat("draft_subtitle_offset", subtitleOffsetMs)
+                .putFloat("draft_subtitle_font", subtitleFontSp).putString("draft_subtitle_color", subtitleColorHex)
+                .putFloat("draft_subtitle_x", subtitlePositionX).putFloat("draft_subtitle_y", subtitlePositionY)
+                .putString("draft_voice_tracks", voiceTracksToJson(voiceTracks))
+                .putString("draft_voice_offsets", voiceOffsetsToJson(voiceOffsets))
+                .putString("draft_voice_trim_durations", voiceTrimDurationsToJson(voiceTrimDurations))
+                .apply()
+        }
     }
 
     Column(Modifier.fillMaxSize().background(Background).padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -286,7 +304,8 @@ private fun EditorScreen() {
                 Text("VIDEO STUDIO", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Make it yours.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
             }
-            OutlinedButton(onClick = { showDubbingScreen = true }, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = Modifier.height(34.dp)) {
+            val (dubbingInteraction, dubbingSnappy) = rememberSnappyButton()
+            OutlinedButton(onClick = { showDubbingScreen = true }, interactionSource = dubbingInteraction, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = dubbingSnappy.height(34.dp)) {
                 Text("Voice Dubbing", color = Color.White, fontSize = 11.sp)
             }
         }
@@ -304,11 +323,15 @@ private fun EditorScreen() {
                 if (blurEnabled && videoUri != null) InteractiveBlurBox(blurRect, blurStrength, Modifier.fillMaxSize(), onChange = { blurRect = it })
                 activeLogo?.let { file ->
                     val isGif = file.extension.equals("gif", ignoreCase = true)
-                    val bitmap = remember(file.absolutePath) { if (isGif) null else decodeLogoPreview(file)?.asImageBitmap() }
-                    val animatedDrawable = remember(file.absolutePath) {
-                        if (!isGif) null else runCatching {
-                            ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) as? android.graphics.drawable.AnimatedImageDrawable
-                        }.getOrNull()
+                    val bitmap by produceState<ImageBitmap?>(initialValue = null, file.absolutePath, isGif) {
+                        value = if (isGif) null else withContext(Dispatchers.IO) { decodeLogoPreview(file)?.asImageBitmap() }
+                    }
+                    val animatedDrawable by produceState<android.graphics.drawable.AnimatedImageDrawable?>(initialValue = null, file.absolutePath, isGif) {
+                        value = if (!isGif) null else withContext(Dispatchers.IO) {
+                            runCatching {
+                                ImageDecoder.decodeDrawable(ImageDecoder.createSource(file)) as? android.graphics.drawable.AnimatedImageDrawable
+                            }.getOrNull()
+                        }
                     }
                     DisposableEffect(animatedDrawable) {
                         animatedDrawable?.apply { repeatCount = android.graphics.drawable.AnimatedImageDrawable.REPEAT_INFINITE; start() }
@@ -324,7 +347,10 @@ private fun EditorScreen() {
                 }
                 if (warmEnabled && videoUri != null) Text("WARM ${ (warmAmount * 100).roundToInt()}%", Modifier.align(Alignment.TopStart).padding(7.dp).clip(RoundedCornerShape(7.dp)).background(Color.Black.copy(alpha = .55f)).padding(horizontal = 7.dp, vertical = 4.dp), color = Color.White, fontSize = 8.sp)
                 if (scrollingCaption.isNotBlank() && videoUri != null) ScrollingCaptionPreview(scrollingCaption, Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(34.dp))
-                activeSubtitleCue(subtitleCues, previewPositionMs, subtitleOffsetMs.toLong())?.let { cue ->
+                val activeCue by remember(subtitleCues, subtitleOffsetMs) {
+                    derivedStateOf { activeSubtitleCue(subtitleCues, previewPositionMs, subtitleOffsetMs.toLong()) }
+                }
+                activeCue?.let { cue ->
                     InteractiveTimedSubtitle(cue.text, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, Modifier.fillMaxSize(),
                         onMove = { x, y -> subtitlePositionX = x; subtitlePositionY = y })
                 }
@@ -332,11 +358,12 @@ private fun EditorScreen() {
             }
         }
         Spacer(Modifier.height(5.dp))
-        Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, modifier = Modifier.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(13.dp)) {
+        val (videoBtnInteraction, videoBtnSnappy) = rememberSnappyButton()
+        Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, interactionSource = videoBtnInteraction, modifier = videoBtnSnappy.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(13.dp)) {
             Icon(Icons.Default.Movie, null); Spacer(Modifier.width(8.dp)); Text(if (videoUri == null) "Choose a video" else "Change video", fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)).padding(bottom = 12.dp)) {
         SectionTitle("VIDEO")
         SectionTitle("သိမ်းထားသော တည်းဖြတ်မှုအပြင်အဆင်များ")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -411,9 +438,10 @@ private fun EditorScreen() {
         Text("Border color", color = Color(0xFFBEC2D0), fontSize = 12.sp)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             listOf("#9C7BFF", "#FFFFFF", "#FF5252", "#FFD740", "#40C4FF", "#69F0AE").forEach { hex ->
-                Box(Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)).background(Color(AndroidColor.parseColor(hex)))
+                val (swatchInteraction, swatchSnappy) = rememberSnappyButton(targetScale = 0.86f)
+                Box(swatchSnappy.size(32.dp).clip(RoundedCornerShape(16.dp)).background(Color(AndroidColor.parseColor(hex)))
                     .then(if (hex == borderColorHex) Modifier.border(3.dp, Color.White, RoundedCornerShape(16.dp)) else Modifier)
-                    .clickable { borderColorHex = hex; prefs.edit().putString("border_color", hex).apply() })
+                    .clickable(interactionSource = swatchInteraction, indication = null) { borderColorHex = hex; prefs.edit().putString("border_color", hex).apply() })
             }
         }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
@@ -509,10 +537,11 @@ private fun EditorScreen() {
             Text("Subtitle text color", color = Color(0xFFBEC2D0), fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 listOf("#FFFFFF", "#000000", "#FFFF00", "#00FFFF", "#FF0000", "#00FF00", "#FF00FF").forEach { hex ->
-                    Box(Modifier.size(30.dp).clip(RoundedCornerShape(15.dp)).background(Color(AndroidColor.parseColor(hex)))
+                    val (subSwatchInteraction, subSwatchSnappy) = rememberSnappyButton(targetScale = 0.86f)
+                    Box(subSwatchSnappy.size(30.dp).clip(RoundedCornerShape(15.dp)).background(Color(AndroidColor.parseColor(hex)))
                     .border(1.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(15.dp))
                     .then(if (hex == subtitleColorHex) Modifier.border(3.dp, Accent, RoundedCornerShape(15.dp)) else Modifier)
-                        .clickable { subtitleColorHex = hex; prefs.edit().putString("subtitle_color", hex).apply() })
+                        .clickable(interactionSource = subSwatchInteraction, indication = null) { subtitleColorHex = hex; prefs.edit().putString("subtitle_color", hex).apply() })
                 }
             }
             Text("Horizontal position · ${(subtitlePositionX * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
@@ -556,8 +585,11 @@ private fun EditorScreen() {
         SectionTitle("SAVED LOGO WATERMARK")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(54.dp).clip(RoundedCornerShape(11.dp)).background(Color(0xFF292E3B)), contentAlignment = Alignment.Center) {
-                val bmp = remember(activeLogo?.absolutePath) { activeLogo?.let { decodeLogoPreview(it)?.asImageBitmap() } }
-                if (bmp != null) androidx.compose.foundation.Image(bmp, null, Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
+                val bmp by produceState<ImageBitmap?>(initialValue = null, activeLogo?.absolutePath) {
+                    value = activeLogo?.let { withContext(Dispatchers.IO) { decodeLogoPreview(it)?.asImageBitmap() } }
+                }
+                val bitmap = bmp
+                if (bitmap != null) androidx.compose.foundation.Image(bitmap, null, Modifier.fillMaxSize().padding(5.dp), contentScale = ContentScale.Fit)
                 else Icon(Icons.Default.AddPhotoAlternate, null, tint = Color(0xFF858BA0))
             }
             Spacer(Modifier.width(12.dp))
@@ -595,75 +627,83 @@ private fun EditorScreen() {
         }
 
         Spacer(Modifier.height(16.dp))
+        val (exportInteraction, exportSnappy) = rememberSnappyButton()
         Button(
             enabled = videoUri != null && !exporting,
+            interactionSource = exportInteraction,
             onClick = {
                 val source = videoUri
                 if (source == null) { message = "Choose a video first."; return@Button }
-                runCatching {
-                    val subtitleRenderScale = if (previewCanvasWidthPx > 0f) OUTPUT_WIDTH / previewCanvasWidthPx else 2f
-                    val subtitleRenderFontPx = with(density) { subtitleFontSp.sp.toPx() } * subtitleRenderScale
-                    val temp = File(context.cacheDir, "export-${UUID.randomUUID()}.mp4")
-                    tempOutput = temp
-                    val outputEffects = buildList {
-                        add(ScaleAndRotateTransformation.Builder().setScale(if (mirror) -zoom else zoom, zoom).build())
-                        add(Crop(-1f / zoom, 1f / zoom, -1f / zoom, 1f / zoom))
-                        add(Presentation.createForWidthAndHeight(OUTPUT_WIDTH, OUTPUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT))
-                        if (warmEnabled && warmAmount > 0f) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeWarmOverlay(warmAmount), fullFrameOverlaySettings()))))
-                        if (blurEnabled) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBlurCoverOverlay(blurRect, blurStrength), fullFrameOverlaySettings()))))
-                        activeLogo?.takeIf { it.isFile }?.let { add(OverlayEffect(listOf(createLogoOverlay(it, logoPosition, logoScale)))) }
-                        if (scrollingCaption.isNotBlank()) add(OverlayEffect(listOf(ScrollingCaptionOverlay(scrollingCaption))))
-                        if (subtitleCues.isNotEmpty()) add(OverlayEffect(listOf(TimedSubtitleOverlay(
-                            subtitleCues, subtitleOffsetMs.toLong(), subtitleRenderFontPx, subtitleColorHex, subtitlePositionX, subtitlePositionY
-                        ))))
-                        add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBorderOverlay(borderColorHex), fullFrameOverlaySettings()))))
-                    }
-                    val videoEdited = EditedMediaItem.Builder(MediaItem.fromUri(source))
-                        .setRemoveAudio(muteOriginal)
-                        .setEffects(Effects(if (muteOriginal) emptyList() else listOf(GainAudioProcessor(videoAudioVolume)), outputEffects)).build()
-                    val videoSequence = EditedMediaItemSequence.Builder(videoEdited).build()
-                    val videoDurationMs = mediaDurationMs(context, source)
-                    val audioSequences = mutableListOf<EditedMediaItemSequence>()
-                    if (audioUri != null && replacementAudioEnabled) {
-                        val audioDurationMs = mediaDurationMs(context, audioUri!!)
-                        val audioItem = if (videoDurationMs > 0L && audioDurationMs > videoDurationMs) {
-                            MediaItem.Builder().setUri(audioUri!!).setClippingConfiguration(
-                                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(0L).setEndPositionMs(videoDurationMs).build()
-                            ).build()
-                        } else MediaItem.fromUri(audioUri!!)
-                        val audioEdited = EditedMediaItem.Builder(audioItem)
-                            .setRemoveVideo(true)
-                            .setEffects(Effects(listOf(GainAudioProcessor(replacementAudioVolume)), emptyList()))
+                progress = 0f
+                exporting = true
+                screenScope.launch {
+                    runCatching {
+                        val subtitleRenderScale = if (previewCanvasWidthPx > 0f) OUTPUT_WIDTH / previewCanvasWidthPx else 2f
+                        val subtitleRenderFontPx = with(density) { subtitleFontSp.sp.toPx() } * subtitleRenderScale
+                        val temp = File(context.cacheDir, "export-${UUID.randomUUID()}.mp4")
+                        tempOutput = temp
+                        val composition = withContext(Dispatchers.IO) {
+                            val outputEffects = buildList {
+                                add(ScaleAndRotateTransformation.Builder().setScale(if (mirror) -zoom else zoom, zoom).build())
+                                add(Crop(-1f / zoom, 1f / zoom, -1f / zoom, 1f / zoom))
+                                add(Presentation.createForWidthAndHeight(OUTPUT_WIDTH, OUTPUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT))
+                                if (warmEnabled && warmAmount > 0f) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeWarmOverlay(warmAmount), fullFrameOverlaySettings()))))
+                                if (blurEnabled) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBlurCoverOverlay(blurRect, blurStrength), fullFrameOverlaySettings()))))
+                                activeLogo?.takeIf { it.isFile }?.let { add(OverlayEffect(listOf(createLogoOverlay(it, logoPosition, logoScale)))) }
+                                if (scrollingCaption.isNotBlank()) add(OverlayEffect(listOf(ScrollingCaptionOverlay(scrollingCaption))))
+                                if (subtitleCues.isNotEmpty()) add(OverlayEffect(listOf(TimedSubtitleOverlay(
+                                    subtitleCues, subtitleOffsetMs.toLong(), subtitleRenderFontPx, subtitleColorHex, subtitlePositionX, subtitlePositionY
+                                ))))
+                                add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBorderOverlay(borderColorHex), fullFrameOverlaySettings()))))
+                            }
+                            val videoEdited = EditedMediaItem.Builder(MediaItem.fromUri(source))
+                                .setRemoveAudio(muteOriginal)
+                                .setEffects(Effects(if (muteOriginal) emptyList() else listOf(GainAudioProcessor(videoAudioVolume)), outputEffects)).build()
+                            val videoSequence = EditedMediaItemSequence.Builder(videoEdited).build()
+                            val videoDurationMs = mediaDurationMs(context, source)
+                            val audioSequences = mutableListOf<EditedMediaItemSequence>()
+                            if (audioUri != null && replacementAudioEnabled) {
+                                val audioDurationMs = mediaDurationMs(context, audioUri!!)
+                                val audioItem = if (videoDurationMs > 0L && audioDurationMs > videoDurationMs) {
+                                    MediaItem.Builder().setUri(audioUri!!).setClippingConfiguration(
+                                        MediaItem.ClippingConfiguration.Builder().setStartPositionMs(0L).setEndPositionMs(videoDurationMs).build()
+                                    ).build()
+                                } else MediaItem.fromUri(audioUri!!)
+                                val audioEdited = EditedMediaItem.Builder(audioItem)
+                                    .setRemoveVideo(true)
+                                    .setEffects(Effects(listOf(GainAudioProcessor(replacementAudioVolume)), emptyList()))
+                                    .build()
+                                val shouldLoopAudio = videoDurationMs > 0L && audioDurationMs in 1 until videoDurationMs
+                                audioSequences += EditedMediaItemSequence.Builder(audioEdited).setIsLooping(shouldLoopAudio).build()
+                            }
+                            buildRecordedVoiceSequence(context, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, videoDurationMs)
+                                ?.let { audioSequences += it }
+                            if (audioSequences.isEmpty()) Composition.Builder(videoSequence).build()
+                            else Composition.Builder(videoSequence, *audioSequences.toTypedArray()).build()
+                        }
+                        val compactEncoderFactory = DefaultEncoderFactory.Builder(context)
+                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(OUTPUT_VIDEO_BITRATE).build())
+                            .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(OUTPUT_AUDIO_BITRATE).build())
                             .build()
-                        val shouldLoopAudio = videoDurationMs > 0L && audioDurationMs in 1 until videoDurationMs
-                        audioSequences += EditedMediaItemSequence.Builder(audioEdited).setIsLooping(shouldLoopAudio).build()
-                    }
-                    buildRecordedVoiceSequence(context, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, videoDurationMs)
-                        ?.let { audioSequences += it }
-                    val composition = if (audioSequences.isEmpty()) Composition.Builder(videoSequence).build()
-                    else Composition.Builder(videoSequence, *audioSequences.toTypedArray()).build()
-                    progress = 0f
-                    exporting = true
-                    val compactEncoderFactory = DefaultEncoderFactory.Builder(context)
-                        .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(OUTPUT_VIDEO_BITRATE).build())
-                        .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(OUTPUT_AUDIO_BITRATE).build())
-                        .build()
-                    val transformer = Transformer.Builder(context).setEncoderFactory(compactEncoderFactory).addListener(object : Transformer.Listener {
-                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                            activeTransformer = null
-                            runCatching { saveToGallery(context, temp) }
-                                .onSuccess { uri -> temp.delete(); exporting = false; progress = 1f; Toast.makeText(context, "Export saved to Movies/VideoEditing", Toast.LENGTH_LONG).show(); message = "Video exported successfully to your Gallery.\n$uri" }
-                                .onFailure { temp.delete(); exporting = false; message = "The render finished, but the MP4 could not be saved to Gallery: ${it.message}" }
-                        }
-                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                            activeTransformer = null; exporting = false; temp.delete(); message = "Export failed: ${exportException.message ?: "unsupported video format or effect"}"
-                        }
-                    }).build()
-                    activeTransformer = transformer
-                    transformer.start(composition, temp.absolutePath)
-                }.onFailure { exporting = false; activeTransformer = null; message = "Couldn't start export: ${it.message}" }
+                        val transformer = Transformer.Builder(context).setEncoderFactory(compactEncoderFactory).addListener(object : Transformer.Listener {
+                            override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                                activeTransformer = null
+                                screenScope.launch {
+                                    runCatching { withContext(Dispatchers.IO) { saveToGallery(context, temp) } }
+                                        .onSuccess { uri -> withContext(Dispatchers.IO) { temp.delete() }; exporting = false; progress = 1f; Toast.makeText(context, "Export saved to Movies/VideoEditing", Toast.LENGTH_LONG).show(); message = "Video exported successfully to your Gallery.\n$uri" }
+                                        .onFailure { withContext(Dispatchers.IO) { temp.delete() }; exporting = false; message = "The render finished, but the MP4 could not be saved to Gallery: ${it.message}" }
+                                }
+                            }
+                            override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                                activeTransformer = null; exporting = false; temp.delete(); message = "Export failed: ${exportException.message ?: "unsupported video format or effect"}"
+                            }
+                        }).build()
+                        activeTransformer = transformer
+                        transformer.start(composition, temp.absolutePath)
+                    }.onFailure { exporting = false; activeTransformer = null; message = "Couldn't start export: ${it.message}" }
+                }
             },
-            modifier = Modifier.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
+            modifier = exportSnappy.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
         ) {
             if (exporting) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text("Exporting ${(progress * 100).roundToInt()}%") }
             else { Text("Export MP4 to Gallery", fontWeight = FontWeight.Bold) }
@@ -735,10 +775,38 @@ private fun EditorScreen() {
 private fun SectionTitle(text: String) { Text(text, color = Color(0xFFA7ACBC), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(bottom = 5.dp)) }
 
 @Composable
+internal fun rememberSnappyButton(
+    targetScale: Float = 0.95f,
+    hapticEnabled: Boolean = true
+): Pair<MutableInteractionSource, Modifier> {
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val haptic = LocalHapticFeedback.current
+    LaunchedEffect(isPressed) {
+        if (isPressed && hapticEnabled) {
+            haptic.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+        }
+    }
+    val scale by animateFloatAsState(
+        targetValue = if (isPressed) targetScale else 1f,
+        animationSpec = spring(
+            dampingRatio = Spring.DampingRatioMediumBouncy,
+            stiffness = Spring.StiffnessMedium
+        ),
+        label = "snappy_scale"
+    )
+    return interactionSource to Modifier.graphicsLayer {
+        scaleX = scale
+        scaleY = scale
+    }
+}
+
+@Composable
 private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    val (switchInteraction, switchSnappy) = rememberSnappyButton(targetScale = 0.92f)
     Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium); Text(subtitle, color = Color(0xFF858BA0), fontSize = 11.sp) }
-        Switch(checked = checked, onCheckedChange = onChange)
+        Switch(checked = checked, onCheckedChange = onChange, interactionSource = switchInteraction, modifier = switchSnappy)
     }
 }
 
@@ -1015,12 +1083,15 @@ internal fun VideoPreview(
             }
         },
         update = { view ->
-            view.player = player
-            view.resizeMode = if (fillVideo) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
-            view.scaleX = 1f
-            view.scaleY = 1f
-            applyVideoTextureTransform(view, mirror, zoom)
-            view.post { applyVideoTextureTransform(view, mirror, zoom) }
+            if (view.player !== player) view.player = player
+            val targetResize = if (fillVideo) AspectRatioFrameLayout.RESIZE_MODE_ZOOM else AspectRatioFrameLayout.RESIZE_MODE_FIT
+            if (view.resizeMode != targetResize) view.resizeMode = targetResize
+            val transformKey = Pair(mirror, zoom)
+            if (view.tag != transformKey) {
+                view.tag = transformKey
+                applyVideoTextureTransform(view, mirror, zoom)
+                view.post { applyVideoTextureTransform(view, mirror, zoom) }
+            }
         }
     )
 }

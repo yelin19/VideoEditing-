@@ -85,8 +85,11 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
@@ -116,6 +119,7 @@ internal fun DubbingScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val dubbingScope = rememberCoroutineScope()
     var cues by remember(initialCues) { mutableStateOf(initialCues) }
     val voicePaths = remember(initialVoiceTracks) {
         mutableStateMapOf<Int, String>().apply {
@@ -205,30 +209,44 @@ internal fun DubbingScreen(
         recordingElapsedMs = 0L
         recorderHolder.value = null
         if (recorder == null || index < 0 || path == null) return
-        runCatching { recorder.stop() }
-            .onSuccess {
-                recorder.release()
-                if (path.isFile && path.length() > 0L) {
-                    voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
+        dubbingScope.launch {
+            val savedDuration = withContext(Dispatchers.IO) {
+                runCatching {
+                    recorder.stop()
+                    recorder.release()
+                    if (path.isFile && path.length() > 0L) {
+                        voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
+                        audioDurationMs(path)
+                    } else {
+                        path.delete()
+                        -1L
+                    }
+                }.getOrElse {
+                    runCatching { recorder.release() }
+                    runCatching { path.delete() }
+                    -2L
+                }
+            }
+            when {
+                savedDuration >= 0L -> {
                     voicePaths[index] = path.absolutePath
                     voiceOffsets[index] = 0L
                     publishVoiceOffsets()
-                    audioDurationMs(path).takeIf { it > 0L }?.let { duration ->
-                        voiceTrimDurations[index] = duration
+                    if (savedDuration > 0L) {
+                        voiceTrimDurations[index] = savedDuration
                         publishVoiceTrimDurations()
                     }
                     publishVoicePaths()
                     screenMessage = "Subtitle ${index + 1} အသံကို သိမ်းပြီးပါပြီ။"
-                } else {
-                    path.delete()
+                }
+                savedDuration == -1L -> {
                     screenMessage = "အသံမရရှိပါ။ ထပ်မံ record လုပ်ပါ။"
                 }
+                else -> {
+                    screenMessage = "အသံသွင်းခြင်း မအောင်မြင်ပါ။"
+                }
             }
-            .onFailure {
-                recorder.release()
-                path.delete()
-                screenMessage = it.message ?: "အသံသွင်းခြင်း မအောင်မြင်ပါ။"
-            }
+        }
     }
 
     fun beginRecording(index: Int) {
@@ -300,21 +318,23 @@ internal fun DubbingScreen(
 
     Column(Modifier.fillMaxSize().background(Color(0xFF11141D)) ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val (backInteraction, backSnappy) = rememberSnappyButton()
             IconButton(onClick = {
                 if (recordingIndex >= 0) stopRecording()
                 onBack()
-            }) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
+            }, interactionSource = backInteraction, modifier = backSnappy) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
             Column(Modifier.weight(1f)) {
                 Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
+            val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
                 if (recordingIndex >= 0) stopRecording()
                 publishVoicePaths()
                 publishVoiceOffsets()
                 publishVoiceTrimDurations()
                 onBack()
-            }) { Text("Done", color = Color.White) }
+            }, interactionSource = doneInteraction, modifier = doneSnappy) { Text("Done", color = Color.White) }
         }
 
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
@@ -408,9 +428,11 @@ internal fun DubbingScreen(
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
             val selectedCue = cues[safeIndex]
             Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }) { Text("‹ Prev") }
+                val (prevInteraction, prevSnappy) = rememberSnappyButton()
+                val (nextInteraction, nextSnappy) = rememberSnappyButton()
+                TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }, interactionSource = prevInteraction, modifier = prevSnappy) { Text("‹ Prev") }
                 Text("Subtitle ${safeIndex + 1} / ${cues.size}", color = Cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
-                TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }) { Text("Next ›") }
+                TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }, interactionSource = nextInteraction, modifier = nextSnappy) { Text("Next ›") }
             }
             SubtitleVoiceCard(
                 cue = selectedCue,
@@ -494,9 +516,38 @@ private fun VoiceAlignmentTimeline(
         filmstrip = withContext(Dispatchers.IO) { extractTimelineThumbnails(context, sourceUri, total) }
     }
 
+    val voiceSnapshot = voicePaths.toMap()
+    val cachedFileDurations by produceState<Map<Int, Long>>(initialValue = emptyMap(), voiceSnapshot) {
+        value = withContext(Dispatchers.IO) {
+            voiceSnapshot.mapValues { (_, path) ->
+                val f = File(path)
+                if (f.isFile) audioDurationMs(f) else -1L
+            }
+        }
+    }
+    val validVoiceIndices = remember(cachedFileDurations) {
+        cachedFileDurations.filterValues { it >= 0L }.keys
+    }
+    val rulerPaint = remember(density) {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.rgb(154, 162, 181)
+            textSize = 9f * density.density
+            isAntiAlias = true
+        }
+    }
+    val subLabelPaint = remember(density) {
+        android.graphics.Paint().apply {
+            color = android.graphics.Color.WHITE
+            textSize = 10f * density.density
+            isFakeBoldText = true
+            isAntiAlias = true
+        }
+    }
+    val waveformPath = remember { Path() }
+
     fun availableClipDuration(index: Int): Long {
         val cueDuration = (cues.getOrNull(index)?.endMs ?: 0L) - (cues.getOrNull(index)?.startMs ?: 0L)
-        val fileDuration = voicePaths[index]?.let { audioDurationMs(File(it)) } ?: 0L
+        val fileDuration = cachedFileDurations[index] ?: 0L
         return (fileDuration.takeIf { it > 0L } ?: cueDuration).coerceAtLeast(1_000L)
     }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
@@ -517,9 +568,9 @@ private fun VoiceAlignmentTimeline(
                 var suppressScrollSeek by remember { mutableStateOf(false) }
                 LaunchedEffect(positionMs, timelineWidthPx, total, scroll.maxValue) {
                     val target = (positionMs.toFloat() / total * timelineWidthPx).toInt().coerceIn(0, scroll.maxValue)
-                    if (!timelineGestureActive && kotlin.math.abs(scroll.value - target) > 2) {
+                    if (!timelineGestureActive && !scroll.isScrollInProgress && kotlin.math.abs(scroll.value - target) > 4) {
                         suppressScrollSeek = true
-                        scroll.animateScrollTo(target)
+                        scroll.scrollTo(target)
                         suppressScrollSeek = false
                     }
                 }
@@ -550,7 +601,7 @@ private fun VoiceAlignmentTimeline(
                                 timelineGestureActive = true
                                 val lane = ((offset.y - rulerHeightPx - filmstripHeightPx) / laneHeightPx).toInt()
                             draggingIndex = cues.indices.firstOrNull { index ->
-                                if (lane !in 0..1 || index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
+                                if (lane !in 0..1 || index % 2 != lane || index !in validVoiceIndices) return@firstOrNull false
                                 val timingOffset = latestVoiceOffsets.value[index] ?: 0L
                                 val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
                                 val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
@@ -595,11 +646,7 @@ private fun VoiceAlignmentTimeline(
                 }) {
                 Canvas(Modifier.fillMaxSize()) {
                     drawRect(Color(0xFF202636), androidx.compose.ui.geometry.Offset(0f, 0f), androidx.compose.ui.geometry.Size(size.width, rulerHeightPx + filmstripHeightPx))
-                    val rulerPaint = android.graphics.Paint().apply {
-                        color = android.graphics.Color.rgb(154, 162, 181)
-                        textSize = 9f * density.density
-                        isAntiAlias = true
-                    }
+
                     val tickStepMs = 2_000L
                     var tickMs = 0L
                     while (tickMs <= total) {
@@ -619,8 +666,7 @@ private fun VoiceAlignmentTimeline(
                     drawLine(Color(0xFF0C111A), androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx), androidx.compose.ui.geometry.Offset(size.width, rulerHeightPx + filmstripHeightPx), 1f)
                     repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, rulerHeightPx + filmstripHeightPx + lane * laneHeightPx + 3f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 5f), CornerRadius(4f, 4f)) }
                     cues.forEachIndexed { index, cue ->
-                        val path = voicePaths[index]?.let(::File)
-                        if (path?.isFile == true) {
+                        if (index in validVoiceIndices) {
                             val offset = voiceOffsets[index] ?: 0L
                             val duration = voiceTrimDurations[index] ?: availableClipDuration(index)
                             val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
@@ -631,7 +677,7 @@ private fun VoiceAlignmentTimeline(
                             val clipOffset = androidx.compose.ui.geometry.Offset(left, top)
                             drawRoundRect(Color(0xFF124E5B), clipOffset, clipSize, CornerRadius(6f, 6f))
 
-                            val waveform = Path()
+                            val waveform = waveformPath.apply { reset() }
                             val waveformLeft = left + 5f
                             val waveformRight = right - 5f
                             val waveformBottom = top + clipHeight - 5f
@@ -655,12 +701,7 @@ private fun VoiceAlignmentTimeline(
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX, iconTop + 2f), androidx.compose.ui.geometry.Offset(iconX, iconTop + 9f), 2f)
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop), androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop + 11f), 2f)
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 3f), androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 8f), 2f)
-                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1}", left + 22f, top + 12f, android.graphics.Paint().apply {
-                                color = android.graphics.Color.WHITE
-                                textSize = 10f * density.density
-                                isFakeBoldText = true
-                                isAntiAlias = true
-                            })
+                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1}", left + 22f, top + 12f, subLabelPaint)
 
                             if (index == selectedIndex) {
                                 drawRoundRect(Color.White, clipOffset, clipSize, CornerRadius(4f, 4f), style = Stroke(width = 1.5f))
@@ -710,7 +751,9 @@ private fun SubtitleVoiceCard(
         }
         androidx.compose.material3.OutlinedTextField(value = cue.text, onValueChange = { onTextChange(index, it) }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 14.sp), maxLines = 3, label = { androidx.compose.material3.Text("Subtitle text") })
         recordedFile?.let { file ->
-            val duration = remember(file.absolutePath) { audioDurationMs(file) }
+            val duration by produceState(initialValue = 0L, file.absolutePath) {
+                value = withContext(Dispatchers.IO) { audioDurationMs(file) }
+            }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
                 AudioWaveform(Modifier.weight(1f).height(24.dp), playing)
                 Text(formatDubbingTime(duration), color = Cyan, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp))
@@ -718,13 +761,15 @@ private fun SubtitleVoiceCard(
         }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Button(onClick = { onRecord(index) }, modifier = Modifier.weight(1f).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFB84C65) else Violet), shape = RoundedCornerShape(11.dp)) {
+            val (recInteraction, recSnappy) = rememberSnappyButton()
+            Button(onClick = { onRecord(index) }, interactionSource = recInteraction, modifier = recSnappy.weight(1f).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFB84C65) else Violet), shape = RoundedCornerShape(11.dp)) {
                 Icon(if (recording) Icons.Default.Stop else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
                 Text(if (recording) "Stop ${formatDubbingTime(recordingElapsedMs)}" else if (recordedFile != null) "Record again" else "Record voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (recordedFile != null) {
-                TextButton(onClick = { onRemove(index) }, modifier = Modifier.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 10.sp) }
+                val (remInteraction, remSnappy) = rememberSnappyButton()
+                TextButton(onClick = { onRemove(index) }, interactionSource = remInteraction, modifier = remSnappy.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 10.sp) }
             }
         }
     }
