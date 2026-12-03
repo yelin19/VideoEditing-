@@ -298,8 +298,11 @@ internal fun DubbingScreen(
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
             TextButton(onClick = {
-                screenMessage = if (voicePaths.isEmpty()) "Subtitle တစ်ခုချင်းစီကို Record လုပ်ပြီးနောက် main editor မှ Export လုပ်ပါ။"
-                else "${voicePaths.size} ခုသော ကိုယ်တိုင်သွင်းထားသည့်အသံများကို main editor မှ Export လုပ်နိုင်ပါပြီ။"
+                if (recordingIndex >= 0) stopRecording()
+                publishVoicePaths()
+                publishVoiceOffsets()
+                publishVoiceTrimDurations()
+                onBack()
             }) { Text("Done", color = Color.White) }
         }
 
@@ -325,12 +328,6 @@ internal fun DubbingScreen(
                         seekRequestKey = subtitleSeekRequestKey,
                         onPosition = { positionMs = it }
                     )
-                    val cue = cues.firstOrNull { positionMs >= it.startMs && positionMs < it.endMs }
-                    if (cue != null) {
-                        Box(Modifier.align(Alignment.BottomCenter).padding(horizontal = 20.dp, vertical = 22.dp).clip(RoundedCornerShape(3.dp)).background(Color.Black.copy(alpha = .72f)).padding(horizontal = 8.dp, vertical = 4.dp)) {
-                            Text(cue.text, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                        }
-                    }
                 } else {
                     Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                         Icon(Icons.Default.PlayArrow, null, tint = Color(0xFF71788D), modifier = Modifier.size(42.dp))
