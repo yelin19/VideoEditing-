@@ -211,6 +211,10 @@ internal fun DubbingScreen(
                 if (path.isFile && path.length() > 0L) {
                     voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
                     voicePaths[index] = path.absolutePath
+                    audioDurationMs(path).takeIf { it > 0L }?.let { duration ->
+                        voiceTrimDurations[index] = duration
+                        publishVoiceTrimDurations()
+                    }
                     publishVoicePaths()
                     screenMessage = "Subtitle ${index + 1} အသံကို သိမ်းပြီးပါပြီ။"
                 } else {
@@ -491,7 +495,7 @@ private fun VoiceAlignmentTimeline(
     fun availableClipDuration(index: Int): Long {
         val cueDuration = (cues.getOrNull(index)?.endMs ?: 0L) - (cues.getOrNull(index)?.startMs ?: 0L)
         val fileDuration = voicePaths[index]?.let { audioDurationMs(File(it)) } ?: 0L
-        return maxOf(fileDuration, cueDuration, 1_000L)
+        return (fileDuration.takeIf { it > 0L } ?: cueDuration).coerceAtLeast(1_000L)
     }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
