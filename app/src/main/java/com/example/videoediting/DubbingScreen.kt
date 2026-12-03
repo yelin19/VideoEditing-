@@ -211,6 +211,8 @@ internal fun DubbingScreen(
                 if (path.isFile && path.length() > 0L) {
                     voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
                     voicePaths[index] = path.absolutePath
+                    voiceOffsets[index] = 0L
+                    publishVoiceOffsets()
                     audioDurationMs(path).takeIf { it > 0L }?.let { duration ->
                         voiceTrimDurations[index] = duration
                         publishVoiceTrimDurations()
