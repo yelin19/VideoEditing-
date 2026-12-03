@@ -64,6 +64,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
@@ -439,9 +442,10 @@ private fun VoiceAlignmentTimeline(
 ) {
     val scroll = rememberScrollState()
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
-    val timelineWidth = 760.dp
     val laneHeight = 58.dp
     val density = LocalDensity.current
+    val pxPerSecond = 55f
+    val timelineWidth = maxOf(760.dp, with(density) { (total.toFloat() / 1000f * pxPerSecond).toDp() })
     val timelineWidthPx = with(density) { timelineWidth.toPx() }
     val laneHeightPx = with(density) { laneHeight.toPx() }
     val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
@@ -518,9 +522,49 @@ private fun VoiceAlignmentTimeline(
                             val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
                             val right = (size.width * (cue.startMs + offset + duration).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
                             val top = (index % 2) * laneHeightPx + 9f
-                            drawRoundRect(if (index == cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }) Cyan else if (index % 2 == 0) Color(0xFF4D78A5) else Color(0xFF70549C), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(right - left, laneHeightPx - 16f), CornerRadius(5f, 5f))
-                            drawLine(Color.White.copy(alpha = .75f), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Offset(left, top + laneHeightPx - 16f), 2f)
-                            drawLine(Color.White.copy(alpha = .75f), androidx.compose.ui.geometry.Offset(right, top), androidx.compose.ui.geometry.Offset(right, top + laneHeightPx - 16f), 2f)
+                            val clipHeight = laneHeightPx - 16f
+                            val clipSize = androidx.compose.ui.geometry.Size(right - left, clipHeight)
+                            val clipOffset = androidx.compose.ui.geometry.Offset(left, top)
+                            val active = positionMs >= cue.startMs + offset && positionMs < cue.startMs + offset + duration
+                            drawRoundRect(Color(0xFF124E5B), clipOffset, clipSize, CornerRadius(6f, 6f))
+
+                            val waveform = Path()
+                            val waveformLeft = left + 5f
+                            val waveformRight = right - 5f
+                            val waveformBottom = top + clipHeight - 5f
+                            val waveformWidth = (waveformRight - waveformLeft).coerceAtLeast(8f)
+                            val bars = (waveformWidth / 5f).toInt().coerceAtLeast(8)
+                            waveform.moveTo(waveformLeft, waveformBottom)
+                            for (bar in 0..bars) {
+                                val fraction = bar.toFloat() / bars.toFloat()
+                                val x = waveformLeft + waveformWidth * fraction
+                                val amplitude = clipHeight * (.16f + .28f * kotlin.math.abs(sin((bar + index * 3) * .83f)))
+                                waveform.lineTo(x, waveformBottom - amplitude)
+                            }
+                            waveform.lineTo(waveformRight, waveformBottom)
+                            waveform.close()
+                            drawPath(waveform, Color(0xFF26C6DA))
+
+                            val iconX = left + 10f
+                            val iconTop = top + 8f
+                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX, iconTop + 2f), androidx.compose.ui.geometry.Offset(iconX, iconTop + 9f), 2f)
+                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop), androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop + 11f), 2f)
+                            drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 3f), androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 8f), 2f)
+                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1} · Voice", left + 25f, top + 17f, android.graphics.Paint().apply {
+                                color = android.graphics.Color.WHITE
+                                textSize = 11f * density.density
+                                isFakeBoldText = true
+                                isAntiAlias = true
+                            })
+
+                            if (active) {
+                                drawRoundRect(Color.White, clipOffset, clipSize, CornerRadius(6f, 6f), style = Stroke(width = 2f))
+                                val handleWidth = 12f
+                                drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
+                                drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(right - handleWidth, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
+                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + 14f), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + clipHeight - 14f), 2f)
+                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + 14f), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + clipHeight - 14f), 2f)
+                            }
                         }
                     }
                     val cursorX = size.width * positionMs.coerceIn(0L, total) / total
