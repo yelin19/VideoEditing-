@@ -356,13 +356,6 @@ internal fun DubbingScreen(
                 }
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 8.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.RecordVoiceOver, null, tint = Cyan, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(6.dp))
-                Text("RECORD YOUR VOICE FOR EACH SUBTITLE", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
-                Text("${voicePaths.size}/${cues.size}", color = Color(0xFF9299AE), fontSize = 10.sp)
-            }
-            Text("Subtitle card တစ်ခုချင်းစီမှာ Record နှိပ်ပြီး ကိုယ်တိုင်အသံသွင်းပါ။ သွင်းပြီးသားအသံကို Play နဲ့ ပြန်နားထောင်နိုင်ပါတယ်။", color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp))
             screenMessage?.let { Text(it, color = if (recordingIndex >= 0) Cyan else Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
         }
 
@@ -433,6 +426,7 @@ private fun VoiceAlignmentTimeline(
     val density = LocalDensity.current
     val timelineWidthPx = with(density) { timelineWidth.toPx() }
     val laneHeightPx = with(density) { laneHeight.toPx() }
+    val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("VOICE ALIGNMENT · drag each clip left / right", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -446,17 +440,17 @@ private fun VoiceAlignmentTimeline(
                 Text("V2", color = Violet, fontSize = 9.sp, fontWeight = FontWeight.Bold)
             }
             Box(Modifier.width(timelineWidth).height(laneHeight * 2)
-                .pointerInput(total, voiceOffsets) {
+                .pointerInput(total) {
                     detectTapGestures { offset -> onSeek((offset.x / timelineWidthPx * total).toLong().coerceIn(0L, total)) }
                 }
-                .pointerInput(total, voiceOffsets, voicePaths) {
+                .pointerInput(total, voicePaths) {
                     var draggingIndex = -1
                     detectDragGestures(
                         onDragStart = { offset ->
                             val lane = (offset.y / laneHeightPx).toInt().coerceIn(0, 1)
                             draggingIndex = cues.indices.firstOrNull { index ->
                                 if (index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
-                                val timingOffset = voiceOffsets[index] ?: 0L
+                                val timingOffset = latestVoiceOffsets.value[index] ?: 0L
                                 val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
                                 val clipRight = (cues[index].endMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
                                 offset.x in (clipLeft - 12f)..(clipRight + 12f)
@@ -466,7 +460,7 @@ private fun VoiceAlignmentTimeline(
                             change.consume()
                             if (draggingIndex >= 0) {
                                 val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
-                                onOffsetChange(draggingIndex, (voiceOffsets[draggingIndex] ?: 0L) + deltaMs)
+                                onOffsetChange(draggingIndex, (latestVoiceOffsets.value[draggingIndex] ?: 0L) + deltaMs)
                             }
                         },
                         onDragEnd = { draggingIndex = -1 },
