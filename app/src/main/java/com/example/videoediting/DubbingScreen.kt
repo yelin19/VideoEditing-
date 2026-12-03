@@ -287,7 +287,7 @@ internal fun DubbingScreen(
         }
 
         Column(Modifier.padding(horizontal = 12.dp)) {
-            Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
+            Box(Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
                 if (videoUri != null) {
                     VideoPreview(
                         uri = videoUri,
