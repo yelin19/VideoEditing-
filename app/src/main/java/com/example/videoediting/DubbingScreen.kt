@@ -91,10 +91,12 @@ internal fun DubbingScreen(
     initialCues: List<SubtitleCue>,
     initialVoiceTracks: Map<Int, String>,
     initialVoiceOffsets: Map<Int, Long>,
+    initialVoiceTrimDurations: Map<Int, Long>,
     initialMuteOriginal: Boolean,
     onCuesChange: (List<SubtitleCue>) -> Unit,
     onVoiceTracksChange: (Map<Int, String>) -> Unit,
     onVoiceOffsetsChange: (Map<Int, Long>) -> Unit,
+    onVoiceTrimDurationsChange: (Map<Int, Long>) -> Unit,
     onMuteOriginalChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
@@ -108,6 +110,7 @@ internal fun DubbingScreen(
         }
     }
     val voiceOffsets = remember(initialVoiceOffsets) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
+    val voiceTrimDurations = remember(initialVoiceTrimDurations) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
     var positionMs by remember { mutableLongStateOf(0L) }
     var playingIndex by remember { mutableIntStateOf(-1) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
@@ -132,6 +135,10 @@ internal fun DubbingScreen(
 
     fun publishVoiceOffsets() {
         onVoiceOffsetsChange(voiceOffsets.toMap())
+    }
+
+    fun publishVoiceTrimDurations() {
+        onVoiceTrimDurationsChange(voiceTrimDurations.toMap())
     }
 
     fun selectSubtitle(index: Int) {
@@ -337,10 +344,15 @@ internal fun DubbingScreen(
                     positionMs = positionMs,
                     voicePaths = voicePaths,
                     voiceOffsets = voiceOffsets,
+                    voiceTrimDurations = voiceTrimDurations,
                     onSeek = { positionMs = it; subtitleSeekRequestKey++ },
                     onOffsetChange = { index, offset ->
                         voiceOffsets[index] = offset.coerceIn(-60_000L, 60_000L)
                         publishVoiceOffsets()
+                    },
+                    onTrimDurationChange = { index, duration ->
+                        voiceTrimDurations[index] = duration.coerceAtLeast(1_000L)
+                        publishVoiceTrimDurations()
                     },
                     onToggleVisibility = { showVoiceTimeline = false }
                 )
@@ -385,7 +397,9 @@ internal fun DubbingScreen(
                 onTextChange = { index, text ->
                     stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
+                    voiceTrimDurations.remove(index)
                     publishVoicePaths()
+                    publishVoiceTrimDurations()
                     cues = cues.toMutableList().also { it[index] = it[index].copy(text = text) }
                     onCuesChange(cues)
                 },
@@ -401,7 +415,9 @@ internal fun DubbingScreen(
                     if (recordingIndex == index) stopRecording()
                     if (playingIndex == index) stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
+                    voiceTrimDurations.remove(index)
                     publishVoicePaths()
+                    publishVoiceTrimDurations()
                     screenMessage = "Subtitle ${index + 1} အသံကို ဖယ်ရှားပြီးပါပြီ။"
                 }
             )
@@ -415,8 +431,10 @@ private fun VoiceAlignmentTimeline(
     positionMs: Long,
     voicePaths: Map<Int, String>,
     voiceOffsets: Map<Int, Long>,
+    voiceTrimDurations: Map<Int, Long>,
     onSeek: (Long) -> Unit,
     onOffsetChange: (Int, Long) -> Unit,
+    onTrimDurationChange: (Int, Long) -> Unit,
     onToggleVisibility: () -> Unit
 ) {
     val scroll = rememberScrollState()
@@ -427,6 +445,13 @@ private fun VoiceAlignmentTimeline(
     val timelineWidthPx = with(density) { timelineWidth.toPx() }
     val laneHeightPx = with(density) { laneHeight.toPx() }
     val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
+    val latestVoiceTrimDurations = rememberUpdatedState(voiceTrimDurations)
+
+    fun availableClipDuration(index: Int): Long {
+        val cueDuration = (cues.getOrNull(index)?.endMs ?: 0L) - (cues.getOrNull(index)?.startMs ?: 0L)
+        val fileDuration = voicePaths[index]?.let { audioDurationMs(File(it)) } ?: 0L
+        return maxOf(fileDuration, cueDuration, 1_000L)
+    }
     Column(Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(14.dp)).background(DubbingPanel).padding(8.dp)) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("VOICE ALIGNMENT · drag each clip left / right", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
@@ -445,26 +470,42 @@ private fun VoiceAlignmentTimeline(
                 }
                 .pointerInput(total, voicePaths) {
                     var draggingIndex = -1
+                    var trimmingIndex = -1
                     detectDragGestures(
                         onDragStart = { offset ->
                             val lane = (offset.y / laneHeightPx).toInt().coerceIn(0, 1)
                             draggingIndex = cues.indices.firstOrNull { index ->
                                 if (index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
                                 val timingOffset = latestVoiceOffsets.value[index] ?: 0L
+                                val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
                                 val clipLeft = (cues[index].startMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
-                                val clipRight = (cues[index].endMs + timingOffset).coerceIn(0L, total).toFloat() / total * timelineWidthPx
+                                val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
                                 offset.x in (clipLeft - 12f)..(clipRight + 12f)
                             } ?: -1
+                            trimmingIndex = if (draggingIndex >= 0) {
+                                val index = draggingIndex
+                                val timingOffset = latestVoiceOffsets.value[index] ?: 0L
+                                val duration = latestVoiceTrimDurations.value[index] ?: availableClipDuration(index)
+                                val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
+                                if (offset.x >= clipRight - 24f) index else -1
+                            } else -1
                         },
                         onDrag = { change, dragAmount ->
                             change.consume()
-                            if (draggingIndex >= 0) {
+                            if (trimmingIndex >= 0) {
+                                val index = trimmingIndex
+                                val maxDuration = availableClipDuration(index)
+                                val currentDuration = latestVoiceTrimDurations.value[index] ?: maxDuration
+                                val minimumDuration = minOf(2_000L, maxDuration)
+                                val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
+                                onTrimDurationChange(index, (currentDuration + deltaMs).coerceIn(minimumDuration, maxDuration))
+                            } else if (draggingIndex >= 0) {
                                 val deltaMs = (dragAmount.x / timelineWidthPx * total).toLong()
                                 onOffsetChange(draggingIndex, (latestVoiceOffsets.value[draggingIndex] ?: 0L) + deltaMs)
                             }
                         },
-                        onDragEnd = { draggingIndex = -1 },
-                        onDragCancel = { draggingIndex = -1 }
+                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1 },
+                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1 }
                     )
                 }) {
                 Canvas(Modifier.fillMaxSize()) {
@@ -473,8 +514,9 @@ private fun VoiceAlignmentTimeline(
                         val path = voicePaths[index]?.let(::File)
                         if (path?.isFile == true) {
                             val offset = voiceOffsets[index] ?: 0L
+                            val duration = voiceTrimDurations[index] ?: availableClipDuration(index)
                             val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
-                            val right = (size.width * (cue.endMs + offset).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
+                            val right = (size.width * (cue.startMs + offset + duration).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
                             val top = (index % 2) * laneHeightPx + 9f
                             drawRoundRect(if (index == cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }) Cyan else if (index % 2 == 0) Color(0xFF4D78A5) else Color(0xFF70549C), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(right - left, laneHeightPx - 16f), CornerRadius(5f, 5f))
                             drawLine(Color.White.copy(alpha = .75f), androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Offset(left, top + laneHeightPx - 16f), 2f)
@@ -486,7 +528,7 @@ private fun VoiceAlignmentTimeline(
                 }
             }
         }
-        Text(if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in V1/V2." else "Tap to seek · drag any voice clip left/right to correct timing · video preview stays fixed", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
+        Text(if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in V1/V2." else "Drag the clip body to move · drag the right white handle to trim · minimum 2 seconds", color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp))
     }
 }
 

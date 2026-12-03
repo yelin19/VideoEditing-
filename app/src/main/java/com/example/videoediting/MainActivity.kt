@@ -195,6 +195,7 @@ private fun EditorScreen() {
     var subtitlePositionY by remember { mutableFloatStateOf(prefs.getFloat("draft_subtitle_y", .83f)) }
     var voiceTracks by remember { mutableStateOf(loadVoiceTracks(prefs)) }
     var voiceOffsets by remember { mutableStateOf(loadVoiceOffsets(prefs)) }
+    var voiceTrimDurations by remember { mutableStateOf(loadVoiceTrimDurations(prefs)) }
     var subtitlePreviewRestartKey by remember { mutableIntStateOf(0) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     val naraSar = remember(context) { NaraSarTranscriber(context) }
@@ -239,7 +240,7 @@ private fun EditorScreen() {
                 ?: error("Subtitle file could not be opened")
         }.onSuccess { text ->
             runCatching { parseSubtitleScript(text) }
-                .onSuccess { cues -> voiceTracks = emptyMap(); voiceOffsets = emptyMap(); subtitleScript = text; subtitleCues = cues; previewPositionMs = 0L; subtitlePreviewRestartKey++; message = "Loaded ${cues.size} subtitle lines. Adjust the text, timing, size or position below." }
+                .onSuccess { cues -> voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); subtitleScript = text; subtitleCues = cues; previewPositionMs = 0L; subtitlePreviewRestartKey++; message = "Loaded ${cues.size} subtitle lines. Adjust the text, timing, size or position below." }
                 .onFailure { message = it.message ?: "Could not read this subtitle file." }
         }.onFailure { message = it.message ?: "Could not open this subtitle file." }
     }
@@ -257,7 +258,7 @@ private fun EditorScreen() {
 
     LaunchedEffect(videoUri, audioUri, mirror, zoom, warmEnabled, warmAmount, muteOriginal, videoAudioVolume,
         replacementAudioEnabled, replacementAudioVolume, blurEnabled, blurRect, blurStrength, scrollingCaption,
-        subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, voiceTracks, voiceOffsets) {
+        subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, voiceTracks, voiceOffsets, voiceTrimDurations) {
         prefs.edit()
             .putString("draft_video_uri", videoUri?.toString())
             .putString("draft_audio_uri", audioUri?.toString())
@@ -275,6 +276,7 @@ private fun EditorScreen() {
             .putFloat("draft_subtitle_x", subtitlePositionX).putFloat("draft_subtitle_y", subtitlePositionY)
             .putString("draft_voice_tracks", voiceTracksToJson(voiceTracks))
             .putString("draft_voice_offsets", voiceOffsetsToJson(voiceOffsets))
+            .putString("draft_voice_trim_durations", voiceTrimDurationsToJson(voiceTrimDurations))
             .apply()
     }
 
@@ -293,7 +295,7 @@ private fun EditorScreen() {
             val previewWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             val previewHeight = previewWidth * 16f / 9f
             Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D))) {
-                if (videoUri != null) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
+                if (videoUri != null) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
                 if (videoUri == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Movie, null, tint = Color(0xFF73798C), modifier = Modifier.size(36.dp))
                     Spacer(Modifier.height(8.dp)); Text("Your 9:16 video preview", color = Color(0xFFA7ACBC), fontSize = 12.sp)
@@ -437,7 +439,7 @@ private fun EditorScreen() {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             Button(onClick = {
                 runCatching { parseSubtitleScript(subtitleScript) }
-                    .onSuccess { cues -> voiceTracks = emptyMap(); subtitleCues = cues; previewPositionMs = 0L; subtitlePreviewRestartKey++; message = "Loaded ${cues.size} subtitle lines. Adjust timing, size or position below." }
+                    .onSuccess { cues -> voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); subtitleCues = cues; previewPositionMs = 0L; subtitlePreviewRestartKey++; message = "Loaded ${cues.size} subtitle lines. Adjust timing, size or position below." }
                     .onFailure { message = it.message ?: "Check the subtitle line format and timing." }
             }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Apply subtitles") }
             OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/plain", "application/x-subrip", "text/srt", "*/*")) }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Import .txt / .srt") }
@@ -480,6 +482,7 @@ private fun EditorScreen() {
                                 .onSuccess { cues ->
                                     voiceTracks = emptyMap()
                                     voiceOffsets = emptyMap()
+                                    voiceTrimDurations = emptyMap()
                                     subtitleCues = cues
                                     subtitleColorHex = "#FFFFFF"
                                     subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" }
@@ -516,7 +519,7 @@ private fun EditorScreen() {
             Slider(value = subtitlePositionX, onValueChange = { subtitlePositionX = it }, valueRange = .08f.. .92f, steps = 41)
             Text("Vertical position · ${(subtitlePositionY * 100).roundToInt()}% from top", color = Color(0xFFBEC2D0), fontSize = 12.sp)
             Slider(value = subtitlePositionY, onValueChange = { subtitlePositionY = it }, valueRange = .08f.. .92f, steps = 41)
-            TextButton(onClick = { voiceTracks = emptyMap(); voiceOffsets = emptyMap(); subtitleScript = ""; subtitleCues = emptyList(); subtitleOffsetMs = 0f }) { Text("Remove subtitles") }
+            TextButton(onClick = { voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); subtitleScript = ""; subtitleCues = emptyList(); subtitleOffsetMs = 0f }) { Text("Remove subtitles") }
             OutlinedButton(onClick = { showDubbingScreen = true }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
                 Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(7.dp)); Text("Record a voice for each subtitle")
             }
@@ -635,7 +638,7 @@ private fun EditorScreen() {
                         val shouldLoopAudio = videoDurationMs > 0L && audioDurationMs in 1 until videoDurationMs
                         audioSequences += EditedMediaItemSequence.Builder(audioEdited).setIsLooping(shouldLoopAudio).build()
                     }
-                    buildRecordedVoiceSequence(context, subtitleCues, voiceTracks, voiceOffsets, videoDurationMs)
+                    buildRecordedVoiceSequence(context, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, videoDurationMs)
                         ?.let { audioSequences += it }
                     val composition = if (audioSequences.isEmpty()) Composition.Builder(videoSequence).build()
                     else Composition.Builder(videoSequence, *audioSequences.toTypedArray()).build()
@@ -679,10 +682,12 @@ private fun EditorScreen() {
             initialCues = subtitleCues,
             initialVoiceTracks = voiceTracks,
             initialVoiceOffsets = voiceOffsets,
+            initialVoiceTrimDurations = voiceTrimDurations,
             initialMuteOriginal = muteOriginal,
             onCuesChange = { cues -> subtitleCues = cues; subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" } },
             onVoiceTracksChange = { tracks -> voiceTracks = tracks.filterValues { File(it).isFile && File(it).length() > 0L } },
             onVoiceOffsetsChange = { offsets -> voiceOffsets = offsets },
+            onVoiceTrimDurationsChange = { durations -> voiceTrimDurations = durations },
             onMuteOriginalChange = { muted -> muteOriginal = muted },
             onBack = { showDubbingScreen = false }
         )
@@ -865,6 +870,7 @@ internal fun VideoPreview(
     subtitleCues: List<SubtitleCue> = emptyList(),
     recordedVoiceTracks: Map<Int, String> = emptyMap(),
     voiceOffsets: Map<Int, Long> = emptyMap(),
+    voiceTrimDurations: Map<Int, Long> = emptyMap(),
     modifier: Modifier = Modifier,
     fillVideo: Boolean = false,
     seekToMs: Long? = null,
@@ -909,7 +915,7 @@ internal fun VideoPreview(
         player.volume = if (muteVideoAudio) 0f else videoAudioVolume.coerceIn(0f, 1f)
         audioPlayer?.volume = if (replacementAudioEnabled) replacementAudioVolume.coerceIn(0f, 1f) else 0f
     }
-    LaunchedEffect(player, audioPlayer, replacementAudioEnabled, restartToZeroKey, subtitleCues, recordedVoiceTracks, voiceOffsets) {
+    LaunchedEffect(player, audioPlayer, replacementAudioEnabled, restartToZeroKey, subtitleCues, recordedVoiceTracks, voiceOffsets, voiceTrimDurations) {
         fun releaseSyncedVoice() {
             syncedVoicePlayer.value?.runCatching { stop() }
             syncedVoicePlayer.value?.release()
@@ -948,7 +954,9 @@ internal fun VideoPreview(
             }
             val activeVoice = if (player.isPlaying) {
                 subtitleCues.withIndex().firstOrNull { (index, cue) ->
-                    player.currentPosition >= cue.startMs + (voiceOffsets[index] ?: 0L) && player.currentPosition < cue.endMs + (voiceOffsets[index] ?: 0L) &&
+                    val voiceStart = cue.startMs + (voiceOffsets[index] ?: 0L)
+                    val voiceDuration = voiceTrimDurations[index] ?: (cue.endMs - cue.startMs)
+                    player.currentPosition >= voiceStart && player.currentPosition < voiceStart + voiceDuration &&
                         recordedVoiceTracks[index]?.let { File(it).isFile } == true
                 }
             } else null
@@ -1429,11 +1437,26 @@ private fun voiceOffsetsToJson(offsets: Map<Int, Long>): String = JSONObject().a
     offsets.forEach { (index, offset) -> put(index.toString(), offset.coerceIn(-60_000L, 60_000L)) }
 }.toString()
 
+private fun loadVoiceTrimDurations(prefs: android.content.SharedPreferences): Map<Int, Long> {
+    val raw = prefs.getString("draft_voice_trim_durations", null) ?: return emptyMap()
+    val durations = linkedMapOf<Int, Long>()
+    runCatching {
+        val json = JSONObject(raw)
+        json.keys().forEach { key -> key.toIntOrNull()?.let { durations[it] = json.optLong(key, 0L).coerceAtLeast(0L) } }
+    }
+    return durations
+}
+
+private fun voiceTrimDurationsToJson(durations: Map<Int, Long>): String = JSONObject().apply {
+    durations.forEach { (index, duration) -> put(index.toString(), duration.coerceAtLeast(0L)) }
+}.toString()
+
 private fun buildRecordedVoiceSequence(
     context: Context,
     cues: List<SubtitleCue>,
     voiceTracks: Map<Int, String>,
     voiceOffsets: Map<Int, Long>,
+    voiceTrimDurations: Map<Int, Long>,
     videoDurationMs: Long
 ): EditedMediaItemSequence? {
     val validTracks = voiceTracks.filter { (index, path) -> index in cues.indices && File(path).isFile && File(path).length() > 0L }
@@ -1451,7 +1474,9 @@ private fun buildRecordedVoiceSequence(
     cues.forEachIndexed { index, cue ->
         val timingOffset = voiceOffsets[index] ?: 0L
         val startMs = (cue.startMs + timingOffset).coerceIn(0L, totalDurationMs)
-        val endMs = (cue.endMs + timingOffset).coerceIn(startMs, totalDurationMs)
+        val defaultDuration = (cue.endMs - cue.startMs).coerceAtLeast(1L)
+        val voiceDuration = (voiceTrimDurations[index] ?: defaultDuration).coerceAtLeast(1L)
+        val endMs = (startMs + voiceDuration).coerceIn(startMs, totalDurationMs)
         addSilence(startMs - cursorMs)
         val slotMs = endMs - startMs
         val trackPath = validTracks[index]
