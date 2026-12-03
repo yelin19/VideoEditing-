@@ -280,7 +280,7 @@ internal fun DubbingScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)).verticalScroll(rememberScrollState())) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)) ) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = {
                 if (recordingIndex >= 0) stopRecording()
@@ -296,7 +296,7 @@ internal fun DubbingScreen(
             }) { Text("Done", color = Color.White) }
         }
 
-        Column(Modifier.padding(horizontal = 12.dp)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
             Box(Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
                 if (videoUri != null) {
                     VideoPreview(
@@ -344,11 +344,18 @@ internal fun DubbingScreen(
             if (showVoiceTimeline) {
                 VoiceAlignmentTimeline(
                     cues = cues,
+                    selectedIndex = selectedIndex.coerceIn(0, cues.lastIndex.coerceAtLeast(0)),
                     positionMs = positionMs,
                     voicePaths = voicePaths,
                     voiceOffsets = voiceOffsets,
                     voiceTrimDurations = voiceTrimDurations,
-                    onSeek = { positionMs = it; subtitleSeekRequestKey++ },
+                    onSeek = { target ->
+                        positionMs = target
+                        cues.indexOfFirst { target >= it.startMs && target < it.endMs }
+                            .takeIf { it >= 0 }
+                            ?.let { selectedIndex = it }
+                        subtitleSeekRequestKey++
+                    },
                     onOffsetChange = { index, offset ->
                         voiceOffsets[index] = offset.coerceIn(-60_000L, 60_000L)
                         publishVoiceOffsets()
@@ -431,6 +438,7 @@ internal fun DubbingScreen(
 @Composable
 private fun VoiceAlignmentTimeline(
     cues: List<SubtitleCue>,
+    selectedIndex: Int,
     positionMs: Long,
     voicePaths: Map<Int, String>,
     voiceOffsets: Map<Int, Long>,
@@ -442,7 +450,7 @@ private fun VoiceAlignmentTimeline(
 ) {
     val scroll = rememberScrollState()
     val total = (cues.maxOfOrNull { it.endMs } ?: 30_000L).coerceAtLeast(1L)
-    val laneHeight = 58.dp
+    val laneHeight = 38.dp
     val density = LocalDensity.current
     val pxPerSecond = 55f
     val timelineWidth = maxOf(760.dp, with(density) { (total.toFloat() / 1000f * pxPerSecond).toDp() })
@@ -513,7 +521,7 @@ private fun VoiceAlignmentTimeline(
                     )
                 }) {
                 Canvas(Modifier.fillMaxSize()) {
-                    repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, lane * laneHeightPx + 5f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 8f), CornerRadius(6f, 6f)) }
+                    repeat(2) { lane -> drawRoundRect(TimelineTrack, androidx.compose.ui.geometry.Offset(0f, lane * laneHeightPx + 3f), androidx.compose.ui.geometry.Size(size.width, laneHeightPx - 5f), CornerRadius(4f, 4f)) }
                     cues.forEachIndexed { index, cue ->
                         val path = voicePaths[index]?.let(::File)
                         if (path?.isFile == true) {
@@ -522,10 +530,9 @@ private fun VoiceAlignmentTimeline(
                             val left = size.width * (cue.startMs + offset).coerceIn(0L, total) / total
                             val right = (size.width * (cue.startMs + offset + duration).coerceIn(0L, total) / total).coerceAtLeast(left + 22f)
                             val top = (index % 2) * laneHeightPx + 9f
-                            val clipHeight = laneHeightPx - 16f
+                            val clipHeight = laneHeightPx - 10f
                             val clipSize = androidx.compose.ui.geometry.Size(right - left, clipHeight)
                             val clipOffset = androidx.compose.ui.geometry.Offset(left, top)
-                            val active = positionMs >= cue.startMs + offset && positionMs < cue.startMs + offset + duration
                             drawRoundRect(Color(0xFF124E5B), clipOffset, clipSize, CornerRadius(6f, 6f))
 
                             val waveform = Path()
@@ -533,37 +540,39 @@ private fun VoiceAlignmentTimeline(
                             val waveformRight = right - 5f
                             val waveformBottom = top + clipHeight - 5f
                             val waveformWidth = (waveformRight - waveformLeft).coerceAtLeast(8f)
-                            val bars = (waveformWidth / 5f).toInt().coerceAtLeast(8)
+                            val waveformTop = top + clipHeight - 14f
+                            val segment = waveformWidth / 3f
                             waveform.moveTo(waveformLeft, waveformBottom)
-                            for (bar in 0..bars) {
-                                val fraction = bar.toFloat() / bars.toFloat()
-                                val x = waveformLeft + waveformWidth * fraction
-                                val amplitude = clipHeight * (.16f + .28f * kotlin.math.abs(sin((bar + index * 3) * .83f)))
-                                waveform.lineTo(x, waveformBottom - amplitude)
-                            }
+                            waveform.lineTo(waveformLeft, waveformTop + 5f)
+                            waveform.cubicTo(waveformLeft + segment * .25f, waveformTop - 1f, waveformLeft + segment * .35f, waveformTop - 1f, waveformLeft + segment * .5f, waveformTop + 5f)
+                            waveform.cubicTo(waveformLeft + segment * .68f, waveformTop + 12f, waveformLeft + segment * .82f, waveformTop + 12f, waveformLeft + segment, waveformTop + 4f)
+                            waveform.cubicTo(waveformLeft + segment * 1.18f, waveformTop - 3f, waveformLeft + segment * 1.34f, waveformTop - 3f, waveformLeft + segment * 1.5f, waveformTop + 5f)
+                            waveform.cubicTo(waveformLeft + segment * 1.68f, waveformTop + 12f, waveformLeft + segment * 1.84f, waveformTop + 12f, waveformLeft + segment * 2f, waveformTop + 4f)
+                            waveform.cubicTo(waveformLeft + segment * 2.18f, waveformTop - 2f, waveformLeft + segment * 2.34f, waveformTop - 2f, waveformLeft + segment * 2.5f, waveformTop + 5f)
+                            waveform.cubicTo(waveformLeft + segment * 2.7f, waveformTop + 12f, waveformRight - 4f, waveformTop + 10f, waveformRight, waveformTop + 4f)
                             waveform.lineTo(waveformRight, waveformBottom)
                             waveform.close()
                             drawPath(waveform, Color(0xFF26C6DA))
 
                             val iconX = left + 10f
-                            val iconTop = top + 8f
+                            val iconTop = top + 2f
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX, iconTop + 2f), androidx.compose.ui.geometry.Offset(iconX, iconTop + 9f), 2f)
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop), androidx.compose.ui.geometry.Offset(iconX + 5f, iconTop + 11f), 2f)
                             drawLine(Color.White, androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 3f), androidx.compose.ui.geometry.Offset(iconX + 10f, iconTop + 8f), 2f)
-                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1} · Voice", left + 25f, top + 17f, android.graphics.Paint().apply {
+                            drawContext.canvas.nativeCanvas.drawText("Sub ${index + 1}", left + 22f, top + 12f, android.graphics.Paint().apply {
                                 color = android.graphics.Color.WHITE
-                                textSize = 11f * density.density
+                                textSize = 10f * density.density
                                 isFakeBoldText = true
                                 isAntiAlias = true
                             })
 
-                            if (active) {
-                                drawRoundRect(Color.White, clipOffset, clipSize, CornerRadius(6f, 6f), style = Stroke(width = 2f))
-                                val handleWidth = 12f
+                            if (index == selectedIndex) {
+                                drawRoundRect(Color.White, clipOffset, clipSize, CornerRadius(4f, 4f), style = Stroke(width = 1.5f))
+                                val handleWidth = 8f
                                 drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(left, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
                                 drawRoundRect(Color.White, androidx.compose.ui.geometry.Offset(right - handleWidth, top), androidx.compose.ui.geometry.Size(handleWidth, clipHeight), CornerRadius(3f, 3f))
-                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + 14f), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + clipHeight - 14f), 2f)
-                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + 14f), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + clipHeight - 14f), 2f)
+                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + 7f), androidx.compose.ui.geometry.Offset(left + handleWidth / 2f, top + clipHeight - 7f), 2f)
+                                drawLine(Color(0xFF17343B), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + 7f), androidx.compose.ui.geometry.Offset(right - handleWidth / 2f, top + clipHeight - 7f), 2f)
                             }
                         }
                     }
