@@ -471,8 +471,8 @@ private fun VoiceAlignmentTimeline(
     val latestVoiceOffsets = rememberUpdatedState(voiceOffsets)
     val latestVoiceTrimDurations = rememberUpdatedState(voiceTrimDurations)
     val latestPositionMs = rememberUpdatedState(positionMs)
-    var clipGestureActive by remember { mutableStateOf(false) }
-    val latestClipGestureActive = rememberUpdatedState(clipGestureActive)
+    var timelineGestureActive by remember { mutableStateOf(false) }
+    val latestTimelineGestureActive = rememberUpdatedState(timelineGestureActive)
     var filmstrip by remember(videoUri, total) { mutableStateOf<List<ImageBitmap>>(emptyList()) }
     val rulerHeight = 22.dp
     val filmstripHeight = 44.dp
@@ -519,14 +519,14 @@ private fun VoiceAlignmentTimeline(
                 }
                 LaunchedEffect(timelineWidthPx, total) {
                     snapshotFlow { scroll.value }.collectLatest { value ->
-                        if (!suppressScrollSeek && !latestClipGestureActive.value) {
+                        if (!suppressScrollSeek && !latestTimelineGestureActive.value) {
                             val current = (value.toFloat() / timelineWidthPx * total).toLong().coerceIn(0L, total)
                             if (kotlin.math.abs(current - latestPositionMs.value) > 40L) onSeek(current)
                         }
                     }
                 }
                 Box(Modifier.fillMaxSize()) {
-                    Row(Modifier.fillMaxSize().horizontalScroll(scroll, enabled = !clipGestureActive), verticalAlignment = Alignment.Top) {
+                    Row(Modifier.fillMaxSize().horizontalScroll(scroll, enabled = !timelineGestureActive), verticalAlignment = Alignment.Top) {
                         Spacer(Modifier.width(viewportWidth * .5f))
                         Box(Modifier.width(timelineWidth).height(timelineHeight)
                 .pointerInput(total) {
@@ -537,9 +537,10 @@ private fun VoiceAlignmentTimeline(
                     var trimmingIndex = -1
                     var scrubbing = false
                     var scrubPositionMs = positionMs
-                    detectDragGestures(
-                        onDragStart = { offset ->
-                            val lane = ((offset.y - rulerHeightPx - filmstripHeightPx) / laneHeightPx).toInt()
+                        detectDragGestures(
+                            onDragStart = { offset ->
+                                timelineGestureActive = true
+                                val lane = ((offset.y - rulerHeightPx - filmstripHeightPx) / laneHeightPx).toInt()
                             draggingIndex = cues.indices.firstOrNull { index ->
                                 if (lane !in 0..1 || index % 2 != lane || voicePaths[index]?.let { File(it).isFile } != true) return@firstOrNull false
                                 val timingOffset = latestVoiceOffsets.value[index] ?: 0L
@@ -555,7 +556,6 @@ private fun VoiceAlignmentTimeline(
                                 val clipRight = (cues[index].startMs + timingOffset + duration).coerceIn(0L, total).toFloat() / total * timelineWidthPx
                                 if (offset.x >= clipRight - 24f) index else -1
                             } else -1
-                            clipGestureActive = draggingIndex >= 0
                             scrubbing = draggingIndex < 0
                             scrubPositionMs = latestPositionMs.value
                         },
@@ -577,8 +577,8 @@ private fun VoiceAlignmentTimeline(
                                 onOffsetChange(draggingIndex, (latestVoiceOffsets.value[draggingIndex] ?: 0L) + deltaMs)
                             }
                         },
-                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; clipGestureActive = false },
-                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; clipGestureActive = false }
+                        onDragEnd = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; timelineGestureActive = false },
+                        onDragCancel = { draggingIndex = -1; trimmingIndex = -1; scrubbing = false; timelineGestureActive = false }
                     )
                 }) {
                 Canvas(Modifier.fillMaxSize()) {
