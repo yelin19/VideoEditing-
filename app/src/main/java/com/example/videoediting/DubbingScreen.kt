@@ -1654,8 +1654,8 @@ private fun AllSubtitleVoicePicker(
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         var allVoiceMenuExpanded by remember { mutableStateOf(false) }
-        val allSelectedVoice = selectedVoices.values.firstOrNull()?.takeIf { voice ->
-            cues.indices.all { selectedVoices[it] == voice }
+        val allSelectedVoice = YelinvoiceVoices.firstOrNull { voice ->
+            cues.indices.all { (selectedVoices[it] ?: "shoon") == voice }
         }
         Box(Modifier.fillMaxWidth().padding(top = 3.dp)) {
             Button(
