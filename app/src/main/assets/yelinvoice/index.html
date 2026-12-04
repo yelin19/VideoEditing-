@@ -1,0 +1,54 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>Yelinvoice offline</title></head>
+<body style="background:#10131c;color:#fff;font-family:sans-serif"><div id="status">Preparing offline voice…</div>
+<script type="module">
+import * as ort from './vendor/ort.wasm.bundle.min.mjs';
+import { SagaSynthesizer, encodeWav } from './sagapyaw.mjs';
+
+ort.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
+ort.env.wasm.numThreads = 1;
+let synthesizer = null;
+let loading = null;
+const status = (message) => { document.getElementById('status').textContent = message; try { AndroidTts.onStatus(message); } catch (_) {} };
+const bytesToBase64 = (bytes) => {
+  let out = '';
+  const step = 0x8000;
+  for (let i = 0; i < bytes.length; i += step) out += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
+  return btoa(out);
+};
+async function getSynthesizer() {
+  if (synthesizer) return synthesizer;
+  if (!loading) {
+    loading = (async () => {
+      status('Loading offline Yelinvoice model…');
+      const [encoder, decoder, metadata] = await Promise.all([
+        fetch('./models/shoon/encoder.onnx').then(r => { if (!r.ok) throw Error('encoder missing'); return r.arrayBuffer(); }),
+        fetch('./models/shoon/decoder.onnx').then(r => { if (!r.ok) throw Error('decoder missing'); return r.arrayBuffer(); }),
+        fetch('./models/shoon/voice.json').then(r => { if (!r.ok) throw Error('voice metadata missing'); return r.json(); })
+      ]);
+      synthesizer = await SagaSynthesizer.create(ort, { encoder: new Uint8Array(encoder), decoder: new Uint8Array(decoder), metadata });
+      status('Offline voice ready (shoon)');
+      return synthesizer;
+    })();
+  }
+  return loading;
+}
+window.generateVoice = async (text) => {
+  const requestId = String(Date.now());
+  try {
+    if (!text || !text.trim()) throw Error('Subtitle text is empty');
+    const synth = await getSynthesizer();
+    status('Generating offline voice…');
+    const samples = await synth.synthesize(text.trim());
+    const wav = encodeWav(samples, synth.sampleRate);
+    AndroidTts.onWav(requestId, bytesToBase64(wav), samples.length, synth.sampleRate);
+    status('Offline voice ready (shoon)');
+  } catch (e) {
+    try { AndroidTts.onError(requestId, String(e && e.message ? e.message : e)); } catch (_) {}
+    status('Offline voice error');
+  }
+  return requestId;
+};
+window.addEventListener('error', e => { try { AndroidTts.onError('', String(e.message || e.error || e)); } catch (_) {} });
+status('Offline voice bridge ready');
+</script></body></html>
