@@ -776,6 +776,9 @@ internal fun DubbingScreen(
                     publishVoiceSelections()
                     if (installedVoices[voice] != true) downloadVoicePack(voice)
                 },
+                onVoiceMenuOpen = {
+                    if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
+                },
                 onSpeedChange = { index, speed -> voiceSpeeds[index] = speed; publishVoiceSpeeds() },
                 onGenerate = { index -> generateOfflineVoice(index) },
                 onRemove = { index ->
@@ -1521,6 +1524,7 @@ private fun SubtitleVoiceCard(
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
     onVoiceChange: (Int, String) -> Unit,
+    onVoiceMenuOpen: () -> Unit,
     onSpeedChange: (Int, Float) -> Unit,
     onGenerate: (Int) -> Unit,
     onRemove: (Int) -> Unit
@@ -1547,7 +1551,7 @@ private fun SubtitleVoiceCard(
         var voiceMenuExpanded by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxWidth().padding(top = 7.dp)) {
             Button(
-                onClick = { voiceMenuExpanded = true },
+                onClick = { onVoiceMenuOpen(); voiceMenuExpanded = true },
                 modifier = Modifier.fillMaxWidth().height(40.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30364A)),
                 shape = RoundedCornerShape(10.dp)
