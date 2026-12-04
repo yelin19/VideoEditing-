@@ -8,8 +8,10 @@ import { SagaSynthesizer, encodeWav } from './sagapyaw.mjs';
 ort.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
 ort.env.wasm.numThreads = 1;
 let synthesizer = null;
-let loading = null;
 let loadedVoice = '';
+// Every job (preload / generate) runs one after another so two voices are never loaded at once.
+let chain = Promise.resolve();
+const enqueue = (job) => { const result = chain.then(job); chain = result.catch(() => {}); return result; };
 const status = (message) => { document.getElementById('status').textContent = message; try { AndroidTts.onStatus(message); } catch (_) {} };
 const bytesToBase64 = (bytes) => {
   let out = '';
@@ -31,48 +33,67 @@ const adjustSpeed = (samples, speed) => {
   }
   return output;
 };
-async function getSynthesizer(voice) {
+const sessionOptions = { executionProviders: ['wasm'], graphOptimizationLevel: 'all' };
+async function loadVoice(voice) {
   if (synthesizer && loadedVoice === voice) return synthesizer;
-  if (synthesizer && loadedVoice !== voice) {
-    synthesizer.dispose();
+  if (synthesizer) {
+    try { synthesizer.dispose(); } catch (_) {}
     synthesizer = null;
+    loadedVoice = '';
+    await new Promise(r => setTimeout(r, 50));
   }
-  if (!loading) {
-    loading = (async () => {
-      status(`Loading offline ${voice} voice model…`);
-      const base = `./models/${voice}`;
-      const metadata = await fetch(`${base}/voice.json`).then(r => { if (!r.ok) throw Error(`${voice} voice pack missing`); return r.json(); });
-      status('Loading offline voice encoder…');
-      const encoderBytes = new Uint8Array(await fetch(`${base}/encoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} encoder missing`); return r.arrayBuffer(); }));
-      const encoderSession = await ort.InferenceSession.create(encoderBytes);
-      status('Loading offline voice decoder…');
-      const decoderBytes = new Uint8Array(await fetch(`${base}/decoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} decoder missing`); return r.arrayBuffer(); }));
-      const decoderSession = await ort.InferenceSession.create(decoderBytes);
-      synthesizer = SagaSynthesizer.fromSessions(ort, encoderSession, decoderSession, metadata);
-      loadedVoice = voice;
-      status(`Offline voice ready (${voice})`);
-      loading = null;
-      return synthesizer;
-    })().catch(error => { loading = null; throw error; });
-  }
-  return loading;
+  status(`Loading offline ${voice} voice model…`);
+  const base = `./models/${voice}`;
+  const metadata = await fetch(`${base}/voice.json`).then(r => { if (!r.ok) throw Error(`${voice} voice pack missing`); return r.json(); });
+  status('Loading offline voice encoder…');
+  const encoderBytes = new Uint8Array(await fetch(`${base}/encoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} encoder missing`); return r.arrayBuffer(); }));
+  const encoderSession = await ort.InferenceSession.create(encoderBytes, sessionOptions);
+  status('Loading offline voice decoder…');
+  const decoderBytes = new Uint8Array(await fetch(`${base}/decoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} decoder missing`); return r.arrayBuffer(); }));
+  const decoderSession = await ort.InferenceSession.create(decoderBytes, sessionOptions);
+  synthesizer = SagaSynthesizer.fromSessions(ort, encoderSession, decoderSession, metadata);
+  loadedVoice = voice;
+  status(`Offline voice ready (${voice})`);
+  return synthesizer;
 }
-window.generateVoice = async (text, voice = 'shoon', speed = 1) => {
-  const requestId = String(Date.now());
+// Long subtitles can overflow the model's phoneme limit with the default 200-character chunks,
+// so retry with smaller chunks instead of failing the whole subtitle.
+async function synthesizeRobust(synth, text) {
+  let lastError = null;
+  for (const limit of [200, 110, 60, 30]) {
+    try { return await synth.synthesize(text, { limit }); }
+    catch (e) {
+      lastError = e;
+      const message = String(e && e.message ? e.message : e);
+      if (!/phoneme|duration|invalid audio/i.test(message)) break;
+    }
+  }
+  throw lastError;
+}
+// Load a voice in the background so the first "Generate voice" does not have to wait for the model.
+window.preloadVoice = (voice = 'shoon') => enqueue(async () => {
+  try {
+    await loadVoice(voice);
+    try { AndroidTts.onReady(voice); } catch (_) {}
+  } catch (e) {
+    status('Offline voice preload failed');
+  }
+});
+window.generateVoice = (text, voice = 'shoon', speed = 1, requestId = '') => enqueue(async () => {
   try {
     if (!text || !text.trim()) throw Error('Subtitle text is empty');
-    const synth = await getSynthesizer(voice);
+    const synth = await loadVoice(voice);
     status('Generating offline voice…');
-    const samples = adjustSpeed(await synth.synthesize(text.trim()), speed);
+    const samples = adjustSpeed(await synthesizeRobust(synth, text.trim()), speed);
     const wav = encodeWav(samples, synth.sampleRate);
-    AndroidTts.onWav(requestId, bytesToBase64(wav), samples.length, synth.sampleRate);
+    AndroidTts.onWav(String(requestId), bytesToBase64(wav), samples.length, synth.sampleRate);
     status(`Offline voice ready (${voice})`);
   } catch (e) {
-    try { AndroidTts.onError(requestId, String(e && e.message ? e.message : e)); } catch (_) {}
+    try { AndroidTts.onError(String(requestId), String(e && e.message ? e.message : e)); } catch (_) {}
     status('Offline voice error');
   }
-  return requestId;
-};
+  return String(requestId);
+});
 window.addEventListener('error', e => { try { AndroidTts.onError('', String(e.message || e.error || e)); } catch (_) {} });
 window.addEventListener('unhandledrejection', e => { try { AndroidTts.onError('', String(e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (_) {} });
 status('Offline voice bridge ready');

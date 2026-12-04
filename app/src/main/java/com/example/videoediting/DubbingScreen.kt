@@ -6,6 +6,7 @@ import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
 import android.webkit.JavascriptInterface
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.compose.foundation.Canvas
@@ -95,6 +96,10 @@ import androidx.compose.ui.zIndex
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.withTimeoutOrNull
+import androidx.compose.runtime.key
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -168,23 +173,23 @@ internal fun DubbingScreen(
 ) {
     val context = LocalContext.current
     val dubbingScope = rememberCoroutineScope()
-    var cues by remember(initialCues) { mutableStateOf(initialCues) }
-    val voicePaths = remember(initialVoiceTracks) {
+    var cues by remember { mutableStateOf(initialCues) }
+    val voicePaths = remember {
         mutableStateMapOf<Int, String>().apply {
             initialVoiceTracks
                 .filter { (_, path) -> File(path).isFile && File(path).length() > 0L }
                 .forEach { (index, path) -> put(index, path) }
         }
     }
-    val voiceOffsets = remember(initialVoiceOffsets) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
-    val voiceTrimDurations = remember(initialVoiceTrimDurations) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
-    val voiceTrimStarts = remember(initialVoiceTrimStarts) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
-    val voiceSelections = remember(initialVoiceSelections) {
+    val voiceOffsets = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
+    val voiceTrimDurations = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
+    val voiceTrimStarts = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
+    val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
         }
     }
-    val voiceSpeeds = remember(initialVoiceSpeeds) {
+    val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
             initialVoiceSpeeds.forEach { (index, speed) -> put(index, speed.coerceIn(0.75f, 1.5f)) }
         }
@@ -206,6 +211,13 @@ internal fun DubbingScreen(
     val ttsWebViewHolder = remember { mutableStateOf<WebView?>(null) }
     val ttsQueueHolder = remember { mutableStateOf<List<Int>>(emptyList()) }
     val ttsAllModeHolder = remember { mutableStateOf(false) }
+    val ttsJobHolder = remember { mutableStateOf<Job?>(null) }
+    val ttsPendingHolder = remember { mutableStateOf<PendingTts?>(null) }
+    val ttsSerial = remember { intArrayOf(0) }
+    val ttsLoadedVoice = remember { mutableStateOf("") }
+    val ttsDoneCount = remember { mutableIntStateOf(0) }
+    val ttsTotalCount = remember { mutableIntStateOf(0) }
+    var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
     }
@@ -322,12 +334,57 @@ internal fun DubbingScreen(
     }
 
 
-    fun startOfflineVoiceGeneration(index: Int) {
-        val cue = cues.getOrNull(index) ?: return
+    fun cancelVoiceJob() {
+        ttsJobHolder.value?.cancel()
+        ttsJobHolder.value = null
+        ttsPendingHolder.value = null
+        ttsAllModeHolder.value = false
+        ttsBusy = false
+    }
+
+    /** Generates one subtitle. Returns null on success, or a short error text. Never throws (except cancellation). */
+    suspend fun runVoiceCue(index: Int): String? {
+        val cue = cues.getOrNull(index) ?: return "Subtitle မတွေ့ပါ"
+        if (cue.text.isBlank()) return "စာသားမရှိပါ"
         val voice = voiceSelections[index] ?: "shoon"
+        if (installedVoices[voice] != true) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
         val speed = voiceSpeeds[index] ?: 1f
-        val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value)
-        if (cue.text.isBlank()) {
+        val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
+        val targetDurationMs = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
+        var webView = ttsWebViewHolder.value
+        var waited = 0
+        while (webView == null && waited < 30_000) {
+            delay(200)
+            waited += 200
+            webView = ttsWebViewHolder.value
+        }
+        if (webView == null) return "Offline voice engine မဖွင့်နိုင်ပါ"
+        stopVoicePreview()
+        ttsSerial[0] = ttsSerial[0] + 1
+        val serial = ttsSerial[0]
+        val deferred = CompletableDeferred<String>()
+        ttsTargetHolder.value = index
+        ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, deferred)
+        val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
+            "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
+            "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);"
+        webView.evaluateJavascript(script, null)
+        // first use of a voice also has to load the ~170 MB model, so allow much longer
+        val timeoutMs = if (ttsLoadedVoice.value == voice) 120_000L else 420_000L
+        val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
+        if (ttsPendingHolder.value?.serial == serial) ttsPendingHolder.value = null
+        if (result == null) {
+            // engine is stuck: restart the page so the next subtitle can still work
+            ttsLoadedVoice.value = ""
+            ttsWebViewHolder.value?.reload()
+            return "အချိန်ကြာလွန်းလို့ ကျော်လိုက်ပါတယ် (timeout)"
+        }
+        return result.ifEmpty { null }
+    }
+
+    fun generateOfflineVoice(index: Int) {
+        val voice = voiceSelections[index] ?: "shoon"
+        if (cues.getOrNull(index)?.text.isNullOrBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
             return
         }
@@ -336,25 +393,15 @@ internal fun DubbingScreen(
             screenMessage = "${voiceDisplayName(voice)} voice pack ကို အရင် download လုပ်ပါ။"
             return
         }
-        val webView = ttsWebViewHolder.value
-        if (webView == null) {
-            screenMessage = "Offline voice engine ကို ဖွင့်နေပါသည်။ ခဏစောင့်ပြီး ထပ်နှိပ်ပါ။"
-            return
-        }
-        stopVoicePreview()
-        ttsTargetHolder.value = index
-        ttsTargetDurationHolder.value = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
+        cancelVoiceJob()
         ttsBusy = true
         screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
-        webView.post {
-            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed)", null)
+        ttsJobHolder.value = dubbingScope.launch {
+            val error = runVoiceCue(index)
+            ttsBusy = false
+            screenMessage = if (error == null) "Subtitle ${index + 1} အတွက် ${voiceDisplayName(voice)} offline voice ကို သိမ်းပြီးပါပြီ။"
+            else "Subtitle ${index + 1} မအောင်မြင်ပါ: $error"
         }
-    }
-
-    fun generateOfflineVoice(index: Int) {
-        ttsAllModeHolder.value = false
-        ttsQueueHolder.value = emptyList()
-        startOfflineVoiceGeneration(index)
     }
 
     fun generateAllOfflineVoices() {
@@ -365,29 +412,59 @@ internal fun DubbingScreen(
             screenMessage = "လိုအပ်တဲ့ voice pack များကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
             return
         }
+        cancelVoiceJob()
+        val indices = cues.indices.toList()
+        val voices = indices.map { voiceSelections[it] ?: "shoon" }
+        // group by voice (already loaded voice first) so a model is never reloaded in the middle of the queue
+        val voiceOrder = (listOf(ttsLoadedVoice.value) + voices).distinct()
+        val order = indices.sortedBy { voiceOrder.indexOf(voices[it]) }
         ttsAllModeHolder.value = true
-        ttsQueueHolder.value = cues.indices.toList()
-        val first = ttsQueueHolder.value.firstOrNull() ?: return
-        ttsQueueHolder.value = ttsQueueHolder.value.drop(1)
-        startOfflineVoiceGeneration(first)
-    }
-
-    fun startNextQueuedVoice() {
-        val next = ttsQueueHolder.value.firstOrNull()
-        if (next == null) {
+        ttsBusy = true
+        ttsDoneCount.intValue = 0
+        ttsTotalCount.intValue = order.size
+        screenMessage = "Subtitle ${order.size} ခုအတွက် offline voice ဖန်တီးနေပါသည်…"
+        ttsJobHolder.value = dubbingScope.launch {
+            val failures = ArrayList<String>()
+            var done = 0
+            for (index in order) {
+                val error = runVoiceCue(index)
+                if (error == null) {
+                    done++
+                    ttsDoneCount.intValue = done
+                } else {
+                    // one bad subtitle must never stop the rest of the queue
+                    failures += "Subtitle ${index + 1} ($error)"
+                }
+            }
             ttsBusy = false
-            screenMessage = "Subtitle အားလုံးအတွက် offline voice ဖန်တီးပြီးပါပြီ။"
-        } else {
-            ttsQueueHolder.value = ttsQueueHolder.value.drop(1)
-            startOfflineVoiceGeneration(next)
+            ttsAllModeHolder.value = false
+            ttsJobHolder.value = null
+            screenMessage = if (failures.isEmpty()) "Subtitle အားလုံး ($done ခု) အတွက် offline voice ဖန်တီးပြီးပါပြီ။"
+            else "အောင်မြင် $done ခု၊ မအောင်မြင် ${failures.size} ခု: " + failures.joinToString(", ")
         }
     }
 
     fun cancelAllVoiceGeneration() {
-        ttsQueueHolder.value = emptyList()
-        ttsAllModeHolder.value = false
-        ttsBusy = false
-        screenMessage = "All Generate voice ကို ရပ်ထားပါပြီ။ Subtitle တစ်ခုချင်းစီကို လူကိုယ်တိုင်ရွေးနိုင်ပါပြီ။"
+        cancelVoiceJob()
+        screenMessage = "All Generate voice ကို ရပ်ထားပါပြီ။ ပြီးသွားတဲ့ subtitle တွေက ကျန်ပါမယ်။"
+    }
+
+    // Warm up the selected voice in the background so the first Generate does not wait for the model.
+    val preloadVoiceId = voiceSelections[selectedIndex] ?: "shoon"
+    val preloadInstalled = installedVoices[preloadVoiceId] == true
+    LaunchedEffect(preloadVoiceId, preloadInstalled, webViewGeneration, ttsBusy) {
+        if (!preloadInstalled || ttsBusy || ttsLoadedVoice.value == preloadVoiceId) return@LaunchedEffect
+        var webView = ttsWebViewHolder.value
+        var waited = 0
+        while (webView == null && waited < 30_000) {
+            delay(200)
+            waited += 200
+            webView = ttsWebViewHolder.value
+        }
+        webView?.evaluateJavascript(
+            "(function run(n){ if (window.preloadVoice) { window.preloadVoice(${JSONObject.quote(preloadVoiceId)}); } " +
+                "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);", null
+        )
     }
 
     LaunchedEffect(activeIndex, cues.size) {
@@ -414,6 +491,7 @@ internal fun DubbingScreen(
     }
 
     Column(Modifier.fillMaxSize().background(Color(0xFF11141D)) ) {
+        key(webViewGeneration) {
         AndroidView(
             factory = { viewContext ->
                 WebView(viewContext).apply {
@@ -447,27 +525,50 @@ internal fun DubbingScreen(
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
                             return assetLoader.shouldInterceptRequest(request.url)
                         }
+
+                        // The renderer can be killed when the phone runs low on memory: rebuild the engine
+                        // instead of letting the whole queue hang.
+                        override fun onRenderProcessGone(view: WebView, detail: RenderProcessGoneDetail): Boolean {
+                            ttsLoadedVoice.value = ""
+                            ttsWebViewHolder.value = null
+                            ttsPendingHolder.value?.deferred?.complete("Voice engine memory မလောက်လို့ ပိတ်သွားပါတယ်")
+                            runCatching { view.destroy() }
+                            webViewGeneration++
+                            return true
+                        }
                     }
                     addJavascriptInterface(object {
                         @JavascriptInterface fun onStatus(message: String) {
                             viewContext.mainExecutor.execute {
-                                if (!ttsBusy) screenMessage = message
+                                if (!ttsBusy || message.startsWith("Loading")) screenMessage = message
                             }
                         }
-                        @JavascriptInterface fun onError(@Suppress("UNUSED_PARAMETER") requestId: String, message: String) {
+                        @JavascriptInterface fun onReady(voice: String) {
+                            viewContext.mainExecutor.execute { ttsLoadedVoice.value = voice }
+                        }
+                        @JavascriptInterface fun onError(requestId: String, message: String) {
+                            val serial = requestId.substringBefore('|').toIntOrNull()
                             viewContext.mainExecutor.execute {
-                                ttsBusy = false
-                                screenMessage = "Offline voice မအောင်မြင်ပါ: $message"
+                                val pending = ttsPendingHolder.value
+                                if (pending != null && serial == pending.serial) {
+                                    pending.deferred.complete(message.ifBlank { "unknown error" })
+                                } else if (pending == null) {
+                                    screenMessage = "Offline voice မအောင်မြင်ပါ: $message"
+                                }
                             }
                         }
-                        @JavascriptInterface fun onWav(@Suppress("UNUSED_PARAMETER") requestId: String, base64: String, sampleCount: Int, sampleRate: Int) {
-                            val target = ttsTargetHolder.value
-                            val voice = voiceSelections[target] ?: "shoon"
-                            val targetDurationMs = ttsTargetDurationHolder.value
+                        @JavascriptInterface fun onWav(requestId: String, base64: String, sampleCount: Int, sampleRate: Int) {
+                            val pending = ttsPendingHolder.value
+                            val serial = requestId.substringBefore('|').toIntOrNull()
+                            if (pending == null || serial != pending.serial) return // late result of a skipped subtitle
+                            val target = pending.index
+                            val voice = pending.voice
+                            val targetDurationMs = pending.targetDurationMs
                             dubbingScope.launch(Dispatchers.IO) {
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
-                                    val output = File(directory, "cue_${target}_yelinvoice_${voice}.wav")
+                                    // unique name per generation so the timeline refreshes duration + waveform
+                                    val output = File(directory, "cue_${target}_yelinvoice_${voice}_${System.currentTimeMillis()}.wav")
                                     val rawWav = Base64.decode(base64, Base64.DEFAULT)
                                     val fitted = fitWavToSubtitleDuration(
                                         wavBytes = rawWav,
@@ -476,29 +577,28 @@ internal fun DubbingScreen(
                                         fallbackSampleRate = sampleRate
                                     )
                                     FileOutputStream(output).use { it.write(fitted.bytes) }
-                                    val durationMs = fitted.durationMs.coerceAtLeast(MIN_CLIP_MS)
+                                    output to fitted.durationMs.coerceAtLeast(MIN_CLIP_MS)
+                                }.onSuccess { (output, durationMs) ->
                                     viewContext.mainExecutor.execute {
-                                        if (target >= 0) {
-                                            voicePaths[target] = output.absolutePath
-                                            voiceOffsets[target] = 0L
-                                            voiceTrimStarts[target] = 0L
-                                            voiceTrimDurations[target] = durationMs
-                                            publishVoicePaths()
-                                            publishVoiceOffsets()
-                                            publishVoiceTrimStarts()
-                                            publishVoiceTrimDurations()
-                                            if (ttsAllModeHolder.value) {
-                                                startNextQueuedVoice()
-                                            } else {
-                                                ttsBusy = false
-                                                screenMessage = "Subtitle ${target + 1} အတွက် ${voiceDisplayName(voice)} offline voice ကို သိမ်းပြီးပါပြီ။"
-                                            }
+                                        if (ttsPendingHolder.value?.serial != serial) {
+                                            output.delete()
+                                            return@execute
                                         }
+                                        voicePaths[target]?.let { old -> if (old != output.absolutePath) File(old).delete() }
+                                        voicePaths[target] = output.absolutePath
+                                        voiceOffsets[target] = 0L
+                                        voiceTrimStarts[target] = 0L
+                                        voiceTrimDurations[target] = durationMs
+                                        publishVoicePaths()
+                                        publishVoiceOffsets()
+                                        publishVoiceTrimStarts()
+                                        publishVoiceTrimDurations()
+                                        ttsLoadedVoice.value = voice
+                                        pending.deferred.complete("")
                                     }
                                 }.onFailure { error ->
                                     viewContext.mainExecutor.execute {
-                                        ttsBusy = false
-                                        screenMessage = "အသံဖိုင်သိမ်းမရပါ: ${error.message ?: "unknown error"}"
+                                        pending.deferred.complete("အသံဖိုင်သိမ်းမရပါ: ${error.message ?: "unknown error"}")
                                     }
                                 }
                             }
@@ -510,6 +610,7 @@ internal fun DubbingScreen(
             },
             modifier = Modifier.size(1.dp)
         )
+        }
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val (backInteraction, backSnappy) = rememberSnappyButton()
             IconButton(onClick = {
@@ -738,6 +839,7 @@ internal fun DubbingScreen(
                     Text("All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 if (ttsBusy && ttsAllModeHolder.value) {
+                    Text("${ttsDoneCount.intValue}/${ttsTotalCount.intValue}", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
                     TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(40.dp)) {
                         Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 11.sp)
                     }
@@ -1442,6 +1544,14 @@ private fun VoiceAlignmentTimeline(
         )
     }
 }
+
+private class PendingTts(
+    val serial: Int,
+    val index: Int,
+    val voice: String,
+    val targetDurationMs: Long,
+    val deferred: CompletableDeferred<String>
+)
 
 private data class FittedWav(val bytes: ByteArray, val durationMs: Long)
 
