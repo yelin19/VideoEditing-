@@ -124,7 +124,9 @@ import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.isActive
+import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.abs
 import kotlin.math.sin
@@ -200,6 +202,7 @@ internal fun DubbingScreen(
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
     var ttsBusy by remember { mutableStateOf(false) }
     val ttsTargetHolder = remember { mutableStateOf(-1) }
+    val ttsTargetDurationHolder = remember { mutableStateOf(0L) }
     val ttsWebViewHolder = remember { mutableStateOf<WebView?>(null) }
     val ttsQueueHolder = remember { mutableStateOf<List<Int>>(emptyList()) }
     val ttsAllModeHolder = remember { mutableStateOf(false) }
@@ -340,6 +343,7 @@ internal fun DubbingScreen(
         }
         stopVoicePreview()
         ttsTargetHolder.value = index
+        ttsTargetDurationHolder.value = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
         ttsBusy = true
         screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
         webView.post {
@@ -459,12 +463,20 @@ internal fun DubbingScreen(
                         @JavascriptInterface fun onWav(@Suppress("UNUSED_PARAMETER") requestId: String, base64: String, sampleCount: Int, sampleRate: Int) {
                             val target = ttsTargetHolder.value
                             val voice = voiceSelections[target] ?: "shoon"
+                            val targetDurationMs = ttsTargetDurationHolder.value
                             dubbingScope.launch(Dispatchers.IO) {
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
                                     val output = File(directory, "cue_${target}_yelinvoice_${voice}.wav")
-                                    FileOutputStream(output).use { it.write(Base64.decode(base64, Base64.DEFAULT)) }
-                                    val durationMs = (sampleCount.toLong() * 1000L / sampleRate.coerceAtLeast(1)).coerceAtLeast(MIN_CLIP_MS)
+                                    val rawWav = Base64.decode(base64, Base64.DEFAULT)
+                                    val fitted = fitWavToSubtitleDuration(
+                                        wavBytes = rawWav,
+                                        targetDurationMs = targetDurationMs,
+                                        fallbackSampleCount = sampleCount,
+                                        fallbackSampleRate = sampleRate
+                                    )
+                                    FileOutputStream(output).use { it.write(fitted.bytes) }
+                                    val durationMs = fitted.durationMs.coerceAtLeast(MIN_CLIP_MS)
                                     viewContext.mainExecutor.execute {
                                         if (target >= 0) {
                                             voicePaths[target] = output.absolutePath
@@ -1429,6 +1441,107 @@ private fun VoiceAlignmentTimeline(
             color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
     }
+}
+
+private data class FittedWav(val bytes: ByteArray, val durationMs: Long)
+
+/**
+ * Fit generated PCM16 WAV audio to a subtitle interval only when it is too long.
+ * Shorter/faster audio is returned byte-for-byte unchanged.
+ */
+private fun fitWavToSubtitleDuration(
+    wavBytes: ByteArray,
+    targetDurationMs: Long,
+    fallbackSampleCount: Int,
+    fallbackSampleRate: Int
+): FittedWav {
+    if (targetDurationMs <= 0L || wavBytes.size < 44) {
+        val fallbackDuration = (fallbackSampleCount.toLong() * 1000L / fallbackSampleRate.coerceAtLeast(1)).coerceAtLeast(MIN_CLIP_MS)
+        return FittedWav(wavBytes, fallbackDuration)
+    }
+
+    fun ascii(offset: Int, length: Int): String =
+        String(wavBytes, offset, length, StandardCharsets.US_ASCII)
+    fun intLe(offset: Int): Int = ByteBuffer.wrap(wavBytes, offset, 4).order(ByteOrder.LITTLE_ENDIAN).int
+    fun shortLe(offset: Int): Int = ByteBuffer.wrap(wavBytes, offset, 2).order(ByteOrder.LITTLE_ENDIAN).short.toInt() and 0xFFFF
+
+    if (ascii(0, 4) != "RIFF" || ascii(8, 4) != "WAVE") {
+        val fallbackDuration = (fallbackSampleCount.toLong() * 1000L / fallbackSampleRate.coerceAtLeast(1)).coerceAtLeast(MIN_CLIP_MS)
+        return FittedWav(wavBytes, fallbackDuration)
+    }
+
+    var position = 12
+    var channels = 0
+    var sampleRate = 0
+    var bitsPerSample = 0
+    var dataOffset = -1
+    var dataSize = 0
+    while (position + 8 <= wavBytes.size) {
+        val chunkSize = intLe(position + 4).coerceAtLeast(0)
+        val chunkData = position + 8
+        if (chunkData > wavBytes.size) break
+        when (ascii(position, 4)) {
+            "fmt " -> {
+                if (chunkSize >= 16 && chunkData + 16 <= wavBytes.size) {
+                    channels = shortLe(chunkData + 2)
+                    sampleRate = intLe(chunkData + 4)
+                    bitsPerSample = shortLe(chunkData + 14)
+                }
+            }
+            "data" -> {
+                dataOffset = chunkData
+                dataSize = minOf(chunkSize, wavBytes.size - dataOffset)
+                break
+            }
+        }
+        position = chunkData + chunkSize + (chunkSize and 1)
+    }
+
+    if (dataOffset < 0 || channels <= 0 || sampleRate <= 0 || bitsPerSample != 16) {
+        val fallbackDuration = (fallbackSampleCount.toLong() * 1000L / fallbackSampleRate.coerceAtLeast(1)).coerceAtLeast(MIN_CLIP_MS)
+        return FittedWav(wavBytes, fallbackDuration)
+    }
+
+    val bytesPerFrame = channels * 2
+    val sourceFrames = dataSize / bytesPerFrame
+    val sourceDurationMs = sourceFrames.toLong() * 1000L / sampleRate
+    if (sourceFrames <= 1 || sourceDurationMs <= targetDurationMs) {
+        return FittedWav(wavBytes, sourceDurationMs.coerceAtLeast(MIN_CLIP_MS))
+    }
+
+    val targetFrames = (targetDurationMs * sampleRate / 1000L).toInt().coerceAtLeast(1)
+    val newData = ByteArray(targetFrames * bytesPerFrame)
+    fun readSample(frame: Int, channel: Int): Int {
+        val offset = dataOffset + frame.coerceIn(0, sourceFrames - 1) * bytesPerFrame + channel * 2
+        return shortLe(offset).let { if (it >= 32768) it - 65536 else it }
+    }
+    fun writeShortLe(bytes: ByteArray, offset: Int, value: Int) {
+        val sample = value.coerceIn(-32768, 32767)
+        bytes[offset] = (sample and 0xFF).toByte()
+        bytes[offset + 1] = ((sample ushr 8) and 0xFF).toByte()
+    }
+    for (frame in 0 until targetFrames) {
+        val sourcePosition = frame.toDouble() * (sourceFrames - 1).toDouble() / (targetFrames - 1).coerceAtLeast(1).toDouble()
+        val leftFrame = sourcePosition.toInt().coerceIn(0, sourceFrames - 1)
+        val rightFrame = (leftFrame + 1).coerceAtMost(sourceFrames - 1)
+        val fraction = sourcePosition - leftFrame
+        for (channel in 0 until channels) {
+            val value = (readSample(leftFrame, channel) * (1.0 - fraction) + readSample(rightFrame, channel) * fraction).toInt()
+            writeShortLe(newData, frame * bytesPerFrame + channel * 2, value)
+        }
+    }
+
+    val output = wavBytes.copyOf(dataOffset + newData.size)
+    System.arraycopy(newData, 0, output, dataOffset, newData.size)
+    fun putIntLe(bytes: ByteArray, offset: Int, value: Int) {
+        bytes[offset] = (value and 0xFF).toByte()
+        bytes[offset + 1] = ((value ushr 8) and 0xFF).toByte()
+        bytes[offset + 2] = ((value ushr 16) and 0xFF).toByte()
+        bytes[offset + 3] = ((value ushr 24) and 0xFF).toByte()
+    }
+    putIntLe(output, dataOffset - 4, newData.size)
+    putIntLe(output, 4, output.size - 8)
+    return FittedWav(output, targetFrames.toLong() * 1000L / sampleRate)
 }
 
 private fun formatRulerTime(ms: Long, tenths: Boolean): String {
