@@ -21,12 +21,14 @@ async function getSynthesizer() {
   if (!loading) {
     loading = (async () => {
       status('Loading offline Yelinvoice model…');
-      const [encoder, decoder, metadata] = await Promise.all([
-        fetch('./models/shoon/encoder.onnx').then(r => { if (!r.ok) throw Error('encoder missing'); return r.arrayBuffer(); }),
-        fetch('./models/shoon/decoder.onnx').then(r => { if (!r.ok) throw Error('decoder missing'); return r.arrayBuffer(); }),
-        fetch('./models/shoon/voice.json').then(r => { if (!r.ok) throw Error('voice metadata missing'); return r.json(); })
-      ]);
-      synthesizer = await SagaSynthesizer.create(ort, { encoder: new Uint8Array(encoder), decoder: new Uint8Array(decoder), metadata });
+      const metadata = await fetch('./models/shoon/voice.json').then(r => { if (!r.ok) throw Error('voice metadata missing'); return r.json(); });
+      status('Loading offline voice encoder…');
+      const encoderBytes = new Uint8Array(await fetch('./models/shoon/encoder.onnx').then(r => { if (!r.ok) throw Error('encoder missing'); return r.arrayBuffer(); }));
+      const encoderSession = await ort.InferenceSession.create(encoderBytes);
+      status('Loading offline voice decoder…');
+      const decoderBytes = new Uint8Array(await fetch('./models/shoon/decoder.onnx').then(r => { if (!r.ok) throw Error('decoder missing'); return r.arrayBuffer(); }));
+      const decoderSession = await ort.InferenceSession.create(decoderBytes);
+      synthesizer = SagaSynthesizer.fromSessions(ort, encoderSession, decoderSession, metadata);
       status('Offline voice ready (shoon)');
       return synthesizer;
     })();
@@ -50,5 +52,6 @@ window.generateVoice = async (text) => {
   return requestId;
 };
 window.addEventListener('error', e => { try { AndroidTts.onError('', String(e.message || e.error || e)); } catch (_) {} });
+window.addEventListener('unhandledrejection', e => { try { AndroidTts.onError('', String(e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (_) {} });
 status('Offline voice bridge ready');
 </script></body></html>

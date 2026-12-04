@@ -119,6 +119,7 @@ import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.media3.common.Player
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.webkit.WebViewAssetLoader
 import kotlinx.coroutines.isActive
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentHashMap
@@ -398,8 +399,14 @@ internal fun DubbingScreen(
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = true
                     settings.allowContentAccess = true
-                    settings.allowUniversalAccessFromFileURLs = true
-                    webViewClient = WebViewClient()
+                    val assetLoader = WebViewAssetLoader.Builder(viewContext)
+                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(viewContext))
+                        .build()
+                    webViewClient = object : WebViewClient() {
+                        override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
+                            return assetLoader.shouldInterceptRequest(request.url)
+                        }
+                    }
                     addJavascriptInterface(object {
                         @JavascriptInterface fun onStatus(message: String) {
                             viewContext.mainExecutor.execute {
@@ -444,7 +451,7 @@ internal fun DubbingScreen(
                         }
                     }, "AndroidTts")
                     ttsWebViewHolder.value = this
-                    loadUrl("file:///android_asset/yelinvoice/index.html")
+                    loadUrl("https://appassets.androidplatform.net/assets/yelinvoice/index.html")
                 }
             },
             modifier = Modifier.size(1.dp)
