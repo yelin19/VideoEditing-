@@ -44,6 +44,7 @@ import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -53,6 +54,9 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
+import androidx.compose.material3.OutlinedTextField
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -200,6 +204,29 @@ internal fun DubbingScreen(
     val ttsAllModeHolder = remember { mutableStateOf(false) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
+    }
+    var dictionaryText by remember(context) {
+        mutableStateOf(
+            File(context.filesDir, "pronunciation-dictionary.txt")
+                .takeIf { it.isFile }
+                ?.readText(Charsets.UTF_8)
+                ?: ""
+        )
+    }
+    var showDictionaryEditor by remember { mutableStateOf(false) }
+    val dictionaryFile = remember(context) { File(context.filesDir, "pronunciation-dictionary.txt") }
+    val dictionaryFilePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        dubbingScope.launch {
+            val imported = withContext(Dispatchers.IO) {
+                runCatching {
+                    context.contentResolver.openInputStream(uri)?.use { it.readBytes().toString(Charsets.UTF_8) }
+                        ?: ""
+                }.getOrElse { "" }
+            }
+            dictionaryText = imported
+            screenMessage = "Dictionary ကို import လုပ်ပြီးပါပြီ။ Save နှိပ်လျှင် app ထဲတွင် သိမ်းပါမည်။"
+        }
     }
     val installedVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -633,6 +660,22 @@ internal fun DubbingScreen(
                     }
                 }
             }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text("Pronunciation Dictionary", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        "${pronunciationRules.value.size} rules • UTF-8 .txt",
+                        color = Color(0xFFA7ACBC),
+                        fontSize = 10.sp
+                    )
+                }
+                TextButton(onClick = { showDictionaryEditor = true }) {
+                    Text("QuickEdit", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+            }
             SubtitleVoiceCard(
                 cue = selectedCue,
                 index = safeIndex,
@@ -674,6 +717,61 @@ internal fun DubbingScreen(
                     publishVoiceTrimStarts()
                     screenMessage = "Subtitle ${index + 1} အသံကို ဖယ်ရှားပြီးပါပြီ။"
                 }
+            )
+        }
+
+        if (showDictionaryEditor) {
+            AlertDialog(
+                onDismissRequest = { showDictionaryEditor = false },
+                title = {
+                    Column {
+                        Text("QuickEdit pronunciation dictionary", color = Color.White, fontWeight = FontWeight.Bold)
+                        Text(
+                            "တစ်လိုင်းလျှင် မူရင်းစာသား=အသံထွက်စာသား။ # comment နှင့် အလွတ်လိုင်းများကို ကျော်မည်။",
+                            color = Color(0xFFA7ACBC),
+                            fontSize = 11.sp
+                        )
+                    }
+                },
+                text = {
+                    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedTextField(
+                            value = dictionaryText,
+                            onValueChange = { dictionaryText = it },
+                            modifier = Modifier.fillMaxWidth().height(280.dp),
+                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 13.sp),
+                            placeholder = { Text("နဂါး=နက်ဂါး\nYelinvoice=ယဲလင်းဗွိုက်စ်\n# comment", color = Color(0xFF777E93), fontSize = 12.sp) },
+                            label = { Text("UTF-8 rules") }
+                        )
+                        val parsedCount = PronunciationDictionary.parseUtf8(dictionaryText).size
+                        Text("အသုံးပြုမည့် valid rules: $parsedCount", color = Cyan, fontSize = 11.sp)
+                    }
+                },
+                confirmButton = {
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { dictionaryFilePicker.launch(arrayOf("text/plain", "text/*", "application/octet-stream")) }) {
+                            Text("Import .txt", color = Cyan, fontSize = 11.sp)
+                        }
+                        TextButton(onClick = {
+                            val textToSave = dictionaryText
+                            dubbingScope.launch(Dispatchers.IO) {
+                                dictionaryFile.parentFile?.mkdirs()
+                                dictionaryFile.writeText(textToSave, Charsets.UTF_8)
+                                withContext(Dispatchers.Main) {
+                                    pronunciationRules.value = PronunciationDictionary.parseUtf8(textToSave)
+                                    screenMessage = "Pronunciation dictionary ကို သိမ်းပြီးပါပြီ။ နောက် Generate voice မှာ အသုံးပြုပါမည်။"
+                                    showDictionaryEditor = false
+                                }
+                            }
+                        }) {
+                            Text("Save", color = Color(0xFF8CFFB0), fontWeight = FontWeight.Bold)
+                        }
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = { showDictionaryEditor = false }) { Text("Cancel", color = Color(0xFFFFB0B0)) }
+                },
+                containerColor = DubbingCard
             )
         }
     }
