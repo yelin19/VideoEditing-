@@ -17,6 +17,20 @@ const bytesToBase64 = (bytes) => {
   for (let i = 0; i < bytes.length; i += step) out += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
   return btoa(out);
 };
+const adjustSpeed = (samples, speed) => {
+  const factor = Math.max(0.75, Math.min(1.5, Number(speed) || 1));
+  if (Math.abs(factor - 1) < 0.001) return samples;
+  const length = Math.max(1, Math.round(samples.length / factor));
+  const output = new Float32Array(length);
+  for (let i = 0; i < length; i += 1) {
+    const source = i * factor;
+    const left = Math.min(samples.length - 1, Math.floor(source));
+    const right = Math.min(samples.length - 1, left + 1);
+    const weight = source - left;
+    output[i] = samples[left] * (1 - weight) + samples[right] * weight;
+  }
+  return output;
+};
 async function getSynthesizer(voice) {
   if (synthesizer && loadedVoice === voice) return synthesizer;
   if (synthesizer && loadedVoice !== voice) {
@@ -43,13 +57,13 @@ async function getSynthesizer(voice) {
   }
   return loading;
 }
-window.generateVoice = async (text, voice = 'shoon') => {
+window.generateVoice = async (text, voice = 'shoon', speed = 1) => {
   const requestId = String(Date.now());
   try {
     if (!text || !text.trim()) throw Error('Subtitle text is empty');
     const synth = await getSynthesizer(voice);
     status('Generating offline voice…');
-    const samples = await synth.synthesize(text.trim());
+    const samples = adjustSpeed(await synth.synthesize(text.trim()), speed);
     const wav = encodeWav(samples, synth.sampleRate);
     AndroidTts.onWav(requestId, bytesToBase64(wav), samples.length, synth.sampleRate);
     status(`Offline voice ready (${voice})`);

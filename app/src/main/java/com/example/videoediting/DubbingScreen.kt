@@ -38,6 +38,7 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
@@ -48,6 +49,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
@@ -145,6 +147,7 @@ internal fun DubbingScreen(
     initialVoiceTrimDurations: Map<Int, Long>,
     initialVoiceTrimStarts: Map<Int, Long>,
     initialVoiceSelections: Map<Int, String>,
+    initialVoiceSpeeds: Map<Int, Float>,
     initialMuteOriginal: Boolean,
     onCuesChange: (List<SubtitleCue>) -> Unit,
     onVoiceTracksChange: (Map<Int, String>) -> Unit,
@@ -152,6 +155,7 @@ internal fun DubbingScreen(
     onVoiceTrimDurationsChange: (Map<Int, Long>) -> Unit,
     onVoiceTrimStartsChange: (Map<Int, Long>) -> Unit,
     onVoiceSelectionsChange: (Map<Int, String>) -> Unit,
+    onVoiceSpeedsChange: (Map<Int, Float>) -> Unit,
     onMuteOriginalChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
@@ -173,6 +177,11 @@ internal fun DubbingScreen(
             putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
         }
     }
+    val voiceSpeeds = remember(initialVoiceSpeeds) {
+        mutableStateMapOf<Int, Float>().apply {
+            initialVoiceSpeeds.forEach { (index, speed) -> put(index, speed.coerceIn(0.75f, 1.5f)) }
+        }
+    }
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var playerPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
@@ -180,6 +189,7 @@ internal fun DubbingScreen(
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
     var screenMessage by remember { mutableStateOf<String?>(null) }
     var selectedIndex by remember { mutableIntStateOf(0) }
+    var showSubtitleVoiceCard by remember { mutableStateOf(true) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     var showVoiceTimeline by remember { mutableStateOf(true) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
@@ -218,6 +228,10 @@ internal fun DubbingScreen(
 
     fun publishVoiceSelections() {
         onVoiceSelectionsChange(voiceSelections.toMap())
+    }
+
+    fun publishVoiceSpeeds() {
+        onVoiceSpeedsChange(voiceSpeeds.toMap())
     }
 
     fun downloadVoicePack(voice: String) {
@@ -280,6 +294,7 @@ internal fun DubbingScreen(
     fun startOfflineVoiceGeneration(index: Int) {
         val cue = cues.getOrNull(index) ?: return
         val voice = voiceSelections[index] ?: "shoon"
+        val speed = voiceSpeeds[index] ?: 1f
         val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value)
         if (cue.text.isBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
@@ -300,7 +315,7 @@ internal fun DubbingScreen(
         ttsBusy = true
         screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
         webView.post {
-            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)})", null)
+            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed)", null)
         }
     }
 
@@ -334,6 +349,13 @@ internal fun DubbingScreen(
             ttsQueueHolder.value = ttsQueueHolder.value.drop(1)
             startOfflineVoiceGeneration(next)
         }
+    }
+
+    fun cancelAllVoiceGeneration() {
+        ttsQueueHolder.value = emptyList()
+        ttsAllModeHolder.value = false
+        ttsBusy = false
+        screenMessage = "All Generate voice ကို ရပ်ထားပါပြီ။ Subtitle တစ်ခုချင်းစီကို လူကိုယ်တိုင်ရွေးနိုင်ပါပြီ။"
     }
 
     LaunchedEffect(activeIndex, cues.size) {
@@ -575,6 +597,11 @@ internal fun DubbingScreen(
                 Text("Generate or import subtitles first", color = Color.White, fontWeight = FontWeight.Bold)
                 Text("Timed subtitle cards will appear here for offline voice generation.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
             }
+        } else if (!showSubtitleVoiceCard) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text("Subtitle voice editor hidden", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showSubtitleVoiceCard = true }) { Text("Show subtitles", color = Cyan, fontSize = 11.sp) }
+            }
         } else {
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
             val selectedCue = cues[safeIndex]
@@ -584,17 +611,27 @@ internal fun DubbingScreen(
                 TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }, interactionSource = prevInteraction, modifier = prevSnappy) { Text("‹ Prev") }
                 Text("Subtitle ${safeIndex + 1} / ${cues.size}", color = Cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }, interactionSource = nextInteraction, modifier = nextSnappy) { Text("Next ›") }
+                IconButton(onClick = { showSubtitleVoiceCard = false }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Default.Close, "Close subtitle voice editor", tint = Color(0xFFA7ACBC), modifier = Modifier.size(17.dp))
+                }
             }
-            Button(
-                onClick = { generateAllOfflineVoices() },
-                enabled = !ttsBusy,
-                modifier = Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
-                shape = RoundedCornerShape(10.dp)
-            ) {
-                Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(16.dp))
-                Spacer(Modifier.width(6.dp))
-                Text(if (ttsBusy && ttsAllModeHolder.value) "Generating all voices…" else "All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                Button(
+                    onClick = { generateAllOfflineVoices() },
+                    enabled = !ttsBusy,
+                    modifier = Modifier.weight(1f).height(40.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
+                    shape = RoundedCornerShape(10.dp)
+                ) {
+                    Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                }
+                if (ttsBusy && ttsAllModeHolder.value) {
+                    TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(40.dp)) {
+                        Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 11.sp)
+                    }
+                }
             }
             SubtitleVoiceCard(
                 cue = selectedCue,
@@ -606,6 +643,7 @@ internal fun DubbingScreen(
                 selectedVoice = voiceSelections[safeIndex] ?: "shoon",
                 voicePackInstalled = installedVoices[voiceSelections[safeIndex] ?: "shoon"] == true,
                 voiceDownloadProgress = downloadingVoices[voiceSelections[safeIndex] ?: "shoon"],
+                speed = voiceSpeeds[safeIndex] ?: 1f,
                 onTextChange = { index, text ->
                     stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
@@ -624,6 +662,7 @@ internal fun DubbingScreen(
                     publishVoiceSelections()
                     if (installedVoices[voice] != true) downloadVoicePack(voice)
                 },
+                onSpeedChange = { index, speed -> voiceSpeeds[index] = speed; publishVoiceSpeeds() },
                 onGenerate = { index -> generateOfflineVoice(index) },
                 onRemove = { index ->
                     if (playingIndex == index) stopVoicePreview()
@@ -1307,10 +1346,12 @@ private fun SubtitleVoiceCard(
     selectedVoice: String,
     voicePackInstalled: Boolean,
     voiceDownloadProgress: Float?,
+    speed: Float,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
     onVoiceChange: (Int, String) -> Unit,
+    onSpeedChange: (Int, Float) -> Unit,
     onGenerate: (Int) -> Unit,
     onRemove: (Int) -> Unit
 ) {
@@ -1360,6 +1401,17 @@ private fun SubtitleVoiceCard(
                     )
                 }
             }
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
+            Text("Speed", color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.width(42.dp))
+            Slider(
+                value = speed,
+                onValueChange = { onSpeedChange(index, it) },
+                valueRange = 0.75f..1.5f,
+                steps = 14,
+                modifier = Modifier.weight(1f)
+            )
+            Text("%.2fx".format(speed), color = Cyan, fontSize = 11.sp, modifier = Modifier.width(42.dp), textAlign = TextAlign.End)
         }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

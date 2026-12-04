@@ -214,6 +214,7 @@ private fun EditorScreen() {
     var voiceTrimDurations by remember { mutableStateOf(loadVoiceTrimDurations(prefs)) }
     var voiceTrimStarts by remember { mutableStateOf(loadVoiceTrimStarts(prefs)) }
     var voiceSelections by remember { mutableStateOf(loadVoiceSelections(prefs)) }
+    var voiceSpeeds by remember { mutableStateOf(loadVoiceSpeeds(prefs)) }
     var subtitlePreviewRestartKey by remember { mutableIntStateOf(0) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     val naraSar = remember(context) { NaraSarTranscriber(context) }
@@ -276,7 +277,7 @@ private fun EditorScreen() {
 
     LaunchedEffect(videoUri, audioUri, mirror, zoom, warmEnabled, warmAmount, muteOriginal, videoAudioVolume,
         replacementAudioEnabled, replacementAudioVolume, blurEnabled, blurRect, blurStrength, scrollingCaption,
-        subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, voiceSelections) {
+        subtitleScript, subtitleOffsetMs, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, voiceSelections, voiceSpeeds) {
         delay(280)
         withContext(Dispatchers.IO) {
             prefs.edit()
@@ -299,6 +300,7 @@ private fun EditorScreen() {
                 .putString("draft_voice_trim_durations", voiceTrimDurationsToJson(voiceTrimDurations))
                 .putString("draft_voice_trim_starts", voiceTrimStartsToJson(voiceTrimStarts))
                 .putString("draft_voice_selections", voiceSelectionsToJson(voiceSelections))
+                .putString("draft_voice_speeds", voiceSpeedsToJson(voiceSpeeds))
                 .apply()
         }
     }
@@ -730,6 +732,7 @@ private fun EditorScreen() {
             initialVoiceTrimDurations = voiceTrimDurations,
             initialVoiceTrimStarts = voiceTrimStarts,
             initialVoiceSelections = voiceSelections,
+            initialVoiceSpeeds = voiceSpeeds,
             initialMuteOriginal = muteOriginal,
             onCuesChange = { cues -> subtitleCues = cues; subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" } },
             onVoiceTracksChange = { tracks -> voiceTracks = tracks.filterValues { File(it).isFile && File(it).length() > 0L } },
@@ -737,6 +740,7 @@ private fun EditorScreen() {
             onVoiceTrimDurationsChange = { durations -> voiceTrimDurations = durations },
             onVoiceTrimStartsChange = { starts -> voiceTrimStarts = starts },
             onVoiceSelectionsChange = { selections -> voiceSelections = selections },
+            onVoiceSpeedsChange = { speeds -> voiceSpeeds = speeds },
             onMuteOriginalChange = { muted -> muteOriginal = muted },
             onBack = { showDubbingScreen = false }
         )
@@ -1577,6 +1581,22 @@ private fun loadVoiceSelections(prefs: android.content.SharedPreferences): Map<I
 
 private fun voiceSelectionsToJson(selections: Map<Int, String>): String = JSONObject().apply {
     selections.forEach { (index, voice) -> if (voice in YelinvoiceVoices) put(index.toString(), voice) }
+}.toString()
+
+private fun loadVoiceSpeeds(prefs: android.content.SharedPreferences): Map<Int, Float> {
+    val raw = prefs.getString("draft_voice_speeds", null) ?: return emptyMap()
+    val speeds = linkedMapOf<Int, Float>()
+    runCatching {
+        val json = JSONObject(raw)
+        json.keys().forEach { key ->
+            key.toIntOrNull()?.let { speeds[it] = json.optDouble(key, 1.0).toFloat().coerceIn(0.75f, 1.5f) }
+        }
+    }
+    return speeds
+}
+
+private fun voiceSpeedsToJson(speeds: Map<Int, Float>): String = JSONObject().apply {
+    speeds.forEach { (index, speed) -> put(index.toString(), speed.coerceIn(0.75f, 1.5f).toDouble()) }
 }.toString()
 
 private fun buildRecordedVoiceSequence(
