@@ -1513,7 +1513,9 @@ private fun fitWavToSubtitleDuration(
     val newData = ByteArray(targetFrames * bytesPerFrame)
     fun readSample(frame: Int, channel: Int): Int {
         val offset = dataOffset + frame.coerceIn(0, sourceFrames - 1) * bytesPerFrame + channel * 2
-        return shortLe(offset).let { if (it >= 32768) it - 65536 else it }
+        val unsigned = (wavBytes[offset].toInt() and 0xFF) or
+            ((wavBytes[offset + 1].toInt() and 0xFF) shl 8)
+        return if (unsigned >= 32768) unsigned - 65536 else unsigned
     }
     fun writeShortLe(bytes: ByteArray, offset: Int, value: Int) {
         val sample = value.coerceIn(-32768, 32767)
