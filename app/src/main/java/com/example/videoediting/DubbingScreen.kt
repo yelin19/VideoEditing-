@@ -14,6 +14,7 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -625,14 +626,55 @@ internal fun DubbingScreen(
                 Text("Timed subtitle cards will appear here for offline voice generation.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         } else if (!showSubtitleVoiceCard) {
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text("Subtitle voice editor hidden", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .pointerInput(Unit) {
+                        var dragDistance = 0f
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDistance += dragAmount
+                            },
+                            onDragEnd = {
+                                if (dragDistance > 48f) showSubtitleVoiceCard = true
+                                dragDistance = 0f
+                            },
+                            onDragCancel = { dragDistance = 0f }
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Subtitle voice editor hidden • အောက်ဆွဲဖွင့်", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showSubtitleVoiceCard = true }) { Text("Show subtitles", color = Cyan, fontSize = 11.sp) }
             }
         } else {
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
             val selectedCue = cues[safeIndex]
-            Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .pointerInput(safeIndex) {
+                        var dragDistance = 0f
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDistance += dragAmount
+                            },
+                            onDragEnd = {
+                                when {
+                                    dragDistance < -48f -> showSubtitleVoiceCard = false
+                                    dragDistance > 48f -> showSubtitleVoiceCard = true
+                                }
+                                dragDistance = 0f
+                            },
+                            onDragCancel = { dragDistance = 0f }
+                        )
+                    },
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 val (prevInteraction, prevSnappy) = rememberSnappyButton()
                 val (nextInteraction, nextSnappy) = rememberSnappyButton()
                 TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }, interactionSource = prevInteraction, modifier = prevSnappy) { Text("‹ Prev") }
