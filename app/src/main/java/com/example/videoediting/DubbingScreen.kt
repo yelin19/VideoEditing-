@@ -625,7 +625,39 @@ internal fun DubbingScreen(
                 Text("Generate or import subtitles first", color = Color.White, fontWeight = FontWeight.Bold)
                 Text("Timed subtitle cards will appear here for offline voice generation.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
             }
-        } else if (!showSubtitleVoiceCard) {
+        } else {
+            Box(
+                Modifier
+                    .fillMaxWidth()
+                    .height(16.dp)
+                    .pointerInput(showSubtitleVoiceCard) {
+                        var dragDistance = 0f
+                        detectVerticalDragGestures(
+                            onVerticalDrag = { change, dragAmount ->
+                                change.consume()
+                                dragDistance += dragAmount
+                            },
+                            onDragEnd = {
+                                when {
+                                    dragDistance > 48f -> showSubtitleVoiceCard = false
+                                    dragDistance < -48f -> showSubtitleVoiceCard = true
+                                }
+                                dragDistance = 0f
+                            },
+                            onDragCancel = { dragDistance = 0f }
+                        )
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier
+                        .width(44.dp)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(4.dp))
+                        .background(Color(0xFF687287))
+                )
+            }
+            if (!showSubtitleVoiceCard) {
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -638,7 +670,7 @@ internal fun DubbingScreen(
                                 dragDistance += dragAmount
                             },
                             onDragEnd = {
-                                if (dragDistance > 48f) showSubtitleVoiceCard = true
+                                if (dragDistance < -48f) showSubtitleVoiceCard = true
                                 dragDistance = 0f
                             },
                             onDragCancel = { dragDistance = 0f }
@@ -646,7 +678,7 @@ internal fun DubbingScreen(
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Subtitle voice editor hidden • အောက်ဆွဲဖွင့်", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Text("Subtitle voice editor hidden • အပေါ်ဆွဲဖွင့်", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
                 TextButton(onClick = { showSubtitleVoiceCard = true }) { Text("Show subtitles", color = Cyan, fontSize = 11.sp) }
             }
         } else {
@@ -664,10 +696,7 @@ internal fun DubbingScreen(
                                 dragDistance += dragAmount
                             },
                             onDragEnd = {
-                                when {
-                                    dragDistance < -48f -> showSubtitleVoiceCard = false
-                                    dragDistance > 48f -> showSubtitleVoiceCard = true
-                                }
+                                if (dragDistance > 48f) showSubtitleVoiceCard = false
                                 dragDistance = 0f
                             },
                             onDragCancel = { dragDistance = 0f }
@@ -760,6 +789,7 @@ internal fun DubbingScreen(
                     screenMessage = "Subtitle ${index + 1} အသံကို ဖယ်ရှားပြီးပါပြီ။"
                 }
             )
+            }
         }
 
         if (showDictionaryEditor) {
