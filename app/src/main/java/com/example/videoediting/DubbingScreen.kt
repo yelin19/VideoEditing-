@@ -751,6 +751,12 @@ internal fun DubbingScreen(
                     voiceSelections[index] = voice
                     publishVoiceSelections()
                     if (installedVoices[voice] != true) downloadVoicePack(voice)
+                },
+                onAllVoiceChange = { voice ->
+                    if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
+                    cues.indices.forEach { index -> voiceSelections[index] = voice }
+                    publishVoiceSelections()
+                    if (installedVoices[voice] != true) downloadVoicePack(voice)
                 }
             )
             Row(
@@ -1650,7 +1656,8 @@ private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
 private fun AllSubtitleVoicePicker(
     cues: List<SubtitleCue>,
     selectedVoices: Map<Int, String>,
-    onVoiceChange: (Int, String) -> Unit
+    onVoiceChange: (Int, String) -> Unit,
+    onAllVoiceChange: (String) -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         Text(
@@ -1659,6 +1666,38 @@ private fun AllSubtitleVoicePicker(
             fontSize = 10.sp,
             fontWeight = FontWeight.Bold
         )
+        var allVoiceMenuExpanded by remember { mutableStateOf(false) }
+        val allSelectedVoice = selectedVoices.values.firstOrNull()?.takeIf { voice ->
+            cues.indices.all { selectedVoices[it] == voice }
+        }
+        Box(Modifier.fillMaxWidth().padding(top = 3.dp)) {
+            Button(
+                onClick = { allVoiceMenuExpanded = true },
+                modifier = Modifier.fillMaxWidth().height(36.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
+                shape = RoundedCornerShape(8.dp)
+            ) {
+                Text(
+                    "All subtitles: ${allSelectedVoice?.let(::voiceDisplayName) ?: "Mixed"} ▾",
+                    color = Color.White,
+                    fontSize = 10.sp,
+                    modifier = Modifier.weight(1f)
+                )
+                Text("Apply to all", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+            }
+            DropdownMenu(expanded = allVoiceMenuExpanded, onDismissRequest = { allVoiceMenuExpanded = false }) {
+                YelinvoiceVoices.forEach { voice ->
+                    DropdownMenuItem(
+                        text = { Text("All subtitles → ${voiceDisplayName(voice)}") },
+                        onClick = {
+                            allVoiceMenuExpanded = false
+                            onAllVoiceChange(voice)
+                        }
+                    )
+                }
+            }
+        }
         Row(
             Modifier
                 .fillMaxWidth()
