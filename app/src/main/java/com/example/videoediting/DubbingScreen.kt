@@ -924,11 +924,13 @@ private fun VoiceAlignmentTimeline(
     val rulerH = 24.dp
     val filmH = 40.dp
     val subH = 28.dp
-    val voiceH = 54.dp
+    val voiceLaneH = 54.dp
+    val voiceH = voiceLaneH * 2f
     val rulerPx = with(density) { rulerH.toPx() }
     val filmPx = with(density) { filmH.toPx() }
     val subPx = with(density) { subH.toPx() }
     val voicePx = with(density) { voiceH.toPx() }
+    val voiceLanePx = with(density) { voiceLaneH.toPx() }
     val subTopPx = rulerPx + filmPx
     val voiceTopPx = subTopPx + subPx
     val timelineHeight = rulerH + filmH + subH + voiceH
@@ -997,12 +999,14 @@ private fun VoiceAlignmentTimeline(
     }
     fun startOf(i: Int): Long =
         ((latestCues.value.getOrNull(i)?.startMs ?: 0L) + (latestOffsets.value[i] ?: 0L)).coerceIn(0L, latestTotal.value)
+    fun laneOf(i: Int): Int = i and 1
+    fun laneTopOf(i: Int): Float = voiceTopPx + laneOf(i) * voiceLanePx
     fun prevLimit(i: Int): Long {
-        val j = latestValid.value.filter { it < i }.maxOrNull() ?: return 0L
+        val j = latestValid.value.filter { it < i && laneOf(it) == laneOf(i) }.maxOrNull() ?: return 0L
         return startOf(j) + durationOf(j)
     }
     fun nextLimit(i: Int): Long {
-        val j = latestValid.value.filter { it > i }.minOrNull() ?: return latestTotal.value
+        val j = latestValid.value.filter { it > i && laneOf(it) == laneOf(i) }.minOrNull() ?: return latestTotal.value
         return startOf(j)
     }
     fun snapTargets(exclude: Int): List<Long> {
@@ -1028,15 +1032,19 @@ private fun VoiceAlignmentTimeline(
             val l = startOf(sel) * ppm
             val r = (startOf(sel) + durationOf(sel)) * ppm
             val h = minOf(handlePx, (r - l) / 3f)
-            if (x >= l - slackPx && x <= l + h) return ClipHit(sel, ClipZone.LEFT)
-            if (x >= r - h && x <= r + slackPx) return ClipHit(sel, ClipZone.RIGHT)
-            if (x in l..r) return ClipHit(sel, ClipZone.BODY)
+            val top = laneTopOf(sel)
+            if (y >= top && y <= top + voiceLanePx) {
+                if (x >= l - slackPx && x <= l + h) return ClipHit(sel, ClipZone.LEFT)
+                if (x >= r - h && x <= r + slackPx) return ClipHit(sel, ClipZone.RIGHT)
+                if (x in l..r) return ClipHit(sel, ClipZone.BODY)
+            }
         }
         for (i in valid) {
             if (i == sel) continue
             val l = startOf(i) * ppm
             val r = (startOf(i) + durationOf(i)) * ppm
-            if (x in l..r) return ClipHit(i, ClipZone.BODY)
+            val top = laneTopOf(i)
+            if (y >= top && y <= top + voiceLanePx && x in l..r) return ClipHit(i, ClipZone.BODY)
         }
         return null
     }
@@ -1160,8 +1168,13 @@ private fun VoiceAlignmentTimeline(
                 Box(Modifier.height(subH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
                     Text("Sub", color = Color(0xFFB9A6F2), fontSize = 9.sp, fontWeight = FontWeight.Bold)
                 }
-                Box(Modifier.height(voiceH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
-                    Text("Voice", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                Column(Modifier.height(voiceH).fillMaxWidth()) {
+                    Box(Modifier.height(voiceLaneH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Text("V1", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
+                    Box(Modifier.height(voiceLaneH).fillMaxWidth(), contentAlignment = Alignment.CenterStart) {
+                        Text("V2", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    }
                 }
             }
             BoxWithConstraints(Modifier.weight(1f).height(timelineHeight)) {
@@ -1336,10 +1349,11 @@ private fun VoiceAlignmentTimeline(
                                     }
                                 }
 
-                                // ---------- voice lane ----------
+                                // ---------- two independent voice lanes ----------
                                 drawRect(Color(0xFF1C2232), Offset(0f, voiceTopPx), Size(size.width, voicePx))
+                                drawLine(Color(0xFF3A4357), Offset(0f, voiceTopPx + voiceLanePx), Offset(size.width, voiceTopPx + voiceLanePx), 1f * dens)
                                 if (voicePaths.isEmpty()) {
-                                    drawContext.canvas.nativeCanvas.drawText("Generate a subtitle voice — its clip appears here", 8f * dens, voiceTopPx + voicePx / 2f + 4f * dens, hintPaint)
+                                    drawContext.canvas.nativeCanvas.drawText("Generate a subtitle voice — clips appear in V1 / V2", 8f * dens, voiceTopPx + voiceLanePx / 2f + 4f * dens, hintPaint)
                                 }
                                 cues.forEachIndexed { index, cue ->
                                     if (index !in validVoiceIndices) return@forEachIndexed
@@ -1350,8 +1364,8 @@ private fun VoiceAlignmentTimeline(
                                     val duration = (voiceTrimDurations[index] ?: room).coerceIn(MIN_CLIP_MS, room)
                                     val left = start * ppm
                                     val right = ((start + duration) * ppm).coerceAtLeast(left + 22f * dens)
-                                    val top = voiceTopPx + 4f * dens
-                                    val clipH = voicePx - 8f * dens
+                                    val top = voiceTopPx + laneOf(index) * voiceLanePx + 4f * dens
+                                    val clipH = voiceLanePx - 8f * dens
                                     val selected = index == selectedIndex
                                     val clipSize = Size(right - left, clipH)
                                     val corner = CornerRadius(6f * dens, 6f * dens)
@@ -1410,8 +1424,8 @@ private fun VoiceAlignmentTimeline(
             }
         }
         Text(
-            if (voicePaths.isEmpty()) "Generate a subtitle voice first; its clip will appear in the Voice track."
-            else "Tap a clip to select · drag to move · drag white handles to trim · pinch to zoom",
+            if (voicePaths.isEmpty()) "Generate a subtitle voice first; its clip will appear in V1 or V2."
+            else "V1 / V2 tracks support overlapping voices · tap, drag, trim, or pinch to zoom",
             color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
     }
