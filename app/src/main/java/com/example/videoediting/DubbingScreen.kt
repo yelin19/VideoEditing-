@@ -1,18 +1,13 @@
 package com.example.videoediting
 
 import android.graphics.Bitmap
-import android.Manifest
-import android.content.pm.PackageManager
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
-import android.media.MediaRecorder
 import android.net.Uri
 import android.util.Base64
 import android.webkit.JavascriptInterface
 import android.webkit.WebView
 import android.webkit.WebViewClient
-import androidx.activity.compose.rememberLauncherForActivityResult
-import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,13 +40,14 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowBack
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.RecordVoiceOver
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
@@ -89,7 +85,6 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import androidx.core.content.ContextCompat
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
@@ -99,6 +94,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.collectLatest
 import androidx.compose.runtime.snapshotFlow
 import java.io.File
+import java.io.FileInputStream
 import java.io.FileOutputStream
 import org.json.JSONObject
 import android.media.MediaCodec
@@ -131,6 +127,14 @@ private val DubbingCard = Color(0xFF262B3B)
 private val TimelineTrack = Color(0xFF30364A)
 private val Cyan = Color(0xFF62E8FF)
 private val Violet = Color(0xFFB887FF)
+internal val YelinvoiceVoices = listOf("shoon", "thazin", "ko-banyar", "htet-myat")
+private fun voiceDisplayName(id: String): String = when (id) {
+    "shoon" -> "Shoon"
+    "thazin" -> "Thazin"
+    "ko-banyar" -> "Ko Banyar"
+    "htet-myat" -> "Htet Myat"
+    else -> id
+}
 
 @Composable
 internal fun DubbingScreen(
@@ -140,12 +144,14 @@ internal fun DubbingScreen(
     initialVoiceOffsets: Map<Int, Long>,
     initialVoiceTrimDurations: Map<Int, Long>,
     initialVoiceTrimStarts: Map<Int, Long>,
+    initialVoiceSelections: Map<Int, String>,
     initialMuteOriginal: Boolean,
     onCuesChange: (List<SubtitleCue>) -> Unit,
     onVoiceTracksChange: (Map<Int, String>) -> Unit,
     onVoiceOffsetsChange: (Map<Int, Long>) -> Unit,
     onVoiceTrimDurationsChange: (Map<Int, Long>) -> Unit,
     onVoiceTrimStartsChange: (Map<Int, Long>) -> Unit,
+    onVoiceSelectionsChange: (Map<Int, String>) -> Unit,
     onMuteOriginalChange: (Boolean) -> Unit,
     onBack: () -> Unit
 ) {
@@ -162,17 +168,16 @@ internal fun DubbingScreen(
     val voiceOffsets = remember(initialVoiceOffsets) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
     val voiceTrimDurations = remember(initialVoiceTrimDurations) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
     val voiceTrimStarts = remember(initialVoiceTrimStarts) { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
+    val voiceSelections = remember(initialVoiceSelections) {
+        mutableStateMapOf<Int, String>().apply {
+            putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
+        }
+    }
     var exoPlayer by remember { mutableStateOf<ExoPlayer?>(null) }
     var playerPlaying by remember { mutableStateOf(false) }
     var positionMs by remember { mutableLongStateOf(0L) }
     var playingIndex by remember { mutableIntStateOf(-1) }
     var activePlayer by remember { mutableStateOf<MediaPlayer?>(null) }
-    val recorderHolder = remember { mutableStateOf<MediaRecorder?>(null) }
-    var recordingIndex by remember { mutableIntStateOf(-1) }
-    var recordingPath by remember { mutableStateOf<String?>(null) }
-    var recordingStartedAt by remember { mutableLongStateOf(0L) }
-    var recordingElapsedMs by remember { mutableLongStateOf(0L) }
-    var pendingRecordIndex by remember { mutableStateOf<Int?>(null) }
     var screenMessage by remember { mutableStateOf<String?>(null) }
     var selectedIndex by remember { mutableIntStateOf(0) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
@@ -181,9 +186,16 @@ internal fun DubbingScreen(
     var ttsBusy by remember { mutableStateOf(false) }
     val ttsTargetHolder = remember { mutableStateOf(-1) }
     val ttsWebViewHolder = remember { mutableStateOf<WebView?>(null) }
+    val ttsQueueHolder = remember { mutableStateOf<List<Int>>(emptyList()) }
+    val ttsAllModeHolder = remember { mutableStateOf(false) }
+    val installedVoices = remember(context) {
+        mutableStateMapOf<String, Boolean>().apply {
+            YelinvoiceVoices.forEach { put(it, isYelinvoiceVoiceInstalled(context, it)) }
+        }
+    }
+    val downloadingVoices = remember { mutableStateMapOf<String, Float>() }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
-    val latestRecorder = rememberUpdatedState(recorderHolder.value)
 
     fun publishVoicePaths() {
         onVoiceTracksChange(voicePaths.toMap())
@@ -199,6 +211,27 @@ internal fun DubbingScreen(
 
     fun publishVoiceTrimStarts() {
         onVoiceTrimStartsChange(voiceTrimStarts.toMap())
+    }
+
+    fun publishVoiceSelections() {
+        onVoiceSelectionsChange(voiceSelections.toMap())
+    }
+
+    fun downloadVoicePack(voice: String) {
+        if (downloadingVoices.containsKey(voice) || installedVoices[voice] == true) return
+        downloadingVoices[voice] = 0f
+        dubbingScope.launch {
+            downloadYelinvoiceVoice(context, voice) { progress ->
+                dubbingScope.launch(Dispatchers.Main.immediate) { downloadingVoices[voice] = progress }
+            }.onSuccess {
+                installedVoices[voice] = true
+                downloadingVoices.remove(voice)
+                screenMessage = "${voiceDisplayName(voice)} voice pack ကို သိမ်းပြီးပါပြီ။ Internet မလိုဘဲ Generate လုပ်နိုင်ပါပြီ။"
+            }.onFailure { error ->
+                downloadingVoices.remove(voice)
+                screenMessage = "${voiceDisplayName(voice)} download မအောင်မြင်ပါ: ${error.message ?: "unknown error"}"
+            }
+        }
     }
 
     fun selectSubtitle(index: Int) {
@@ -240,109 +273,17 @@ internal fun DubbingScreen(
         }.onFailure { screenMessage = it.message ?: "အသံဖိုင်ကို ပြန်ဖွင့်၍မရပါ။" }
     }
 
-    fun stopRecording() {
-        val index = recordingIndex
-        val path = recordingPath?.let(::File)
-        val recorder = recorderHolder.value
-        recordingIndex = -1
-        recordingPath = null
-        recordingStartedAt = 0L
-        recordingElapsedMs = 0L
-        recorderHolder.value = null
-        if (recorder == null || index < 0 || path == null) return
-        dubbingScope.launch {
-            val savedDuration = withContext(Dispatchers.IO) {
-                runCatching {
-                    recorder.stop()
-                    recorder.release()
-                    if (path.isFile && path.length() > 0L) {
-                        voicePaths[index]?.let { oldPath -> if (oldPath != path.absolutePath) File(oldPath).delete() }
-                        audioDurationMs(path)
-                    } else {
-                        path.delete()
-                        -1L
-                    }
-                }.getOrElse {
-                    runCatching { recorder.release() }
-                    runCatching { path.delete() }
-                    -2L
-                }
-            }
-            when {
-                savedDuration >= 0L -> {
-                    voicePaths[index] = path.absolutePath
-                    voiceOffsets[index] = 0L
-                    voiceTrimStarts.remove(index)
-                    publishVoiceTrimStarts()
-                    publishVoiceOffsets()
-                    if (savedDuration > 0L) {
-                        voiceTrimDurations[index] = savedDuration
-                        publishVoiceTrimDurations()
-                    }
-                    publishVoicePaths()
-                    screenMessage = "Subtitle ${index + 1} အသံကို သိမ်းပြီးပါပြီ။"
-                }
-                savedDuration == -1L -> {
-                    screenMessage = "အသံမရရှိပါ။ ထပ်မံ record လုပ်ပါ။"
-                }
-                else -> {
-                    screenMessage = "အသံသွင်းခြင်း မအောင်မြင်ပါ။"
-                }
-            }
-        }
-    }
 
-    fun beginRecording(index: Int) {
+    fun startOfflineVoiceGeneration(index: Int) {
         val cue = cues.getOrNull(index) ?: return
-        stopVoicePreview()
-        if (recordingIndex >= 0) stopRecording()
-        val directory = File(context.filesDir, "subtitle-voices").apply { mkdirs() }
-        val output = File(directory, "cue_${index}_${System.currentTimeMillis()}.m4a")
-        runCatching {
-            MediaRecorder().apply {
-                setAudioSource(MediaRecorder.AudioSource.MIC)
-                setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-                setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
-                setAudioSamplingRate(44_100)
-                setAudioEncodingBitRate(128_000)
-                setOutputFile(output.absolutePath)
-                prepare()
-                start()
-            }
-        }.onSuccess { recorder ->
-            recorderHolder.value = recorder
-            recordingIndex = index
-            recordingPath = output.absolutePath
-            recordingStartedAt = System.currentTimeMillis()
-            recordingElapsedMs = 0L
-            positionMs = cue.startMs
-            screenMessage = "Subtitle ${index + 1} ကို ပြောပြီး Stop ကိုနှိပ်ပါ။"
-        }.onFailure {
-            output.delete()
-            screenMessage = it.message ?: "Microphone ကို အသုံးပြု၍မရပါ။"
-        }
-    }
-
-    val permissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val index = pendingRecordIndex
-        pendingRecordIndex = null
-        if (granted && index != null) beginRecording(index)
-        else if (!granted) screenMessage = "အသံသွင်းရန် Microphone permission လိုအပ်ပါသည်။"
-    }
-
-    fun requestOrBeginRecording(index: Int) {
-        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-            beginRecording(index)
-        } else {
-            pendingRecordIndex = index
-            permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    fun generateOfflineVoice(index: Int) {
-        val cue = cues.getOrNull(index) ?: return
+        val voice = voiceSelections[index] ?: "shoon"
         if (cue.text.isBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
+            return
+        }
+        if (installedVoices[voice] != true) {
+            downloadVoicePack(voice)
+            screenMessage = "${voiceDisplayName(voice)} voice pack ကို အရင် download လုပ်ပါ။"
             return
         }
         val webView = ttsWebViewHolder.value
@@ -351,19 +292,43 @@ internal fun DubbingScreen(
             return
         }
         stopVoicePreview()
-        if (recordingIndex >= 0) stopRecording()
         ttsTargetHolder.value = index
         ttsBusy = true
         screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
         webView.post {
-            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(cue.text)})", null)
+            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(cue.text)}, ${JSONObject.quote(voice)})", null)
         }
     }
 
-    LaunchedEffect(recordingIndex, recordingStartedAt) {
-        while (recordingIndex >= 0) {
-            recordingElapsedMs = (System.currentTimeMillis() - recordingStartedAt).coerceAtLeast(0L)
-            delay(200)
+    fun generateOfflineVoice(index: Int) {
+        ttsAllModeHolder.value = false
+        ttsQueueHolder.value = emptyList()
+        startOfflineVoiceGeneration(index)
+    }
+
+    fun generateAllOfflineVoices() {
+        if (cues.isEmpty()) return
+        val missing = cues.indices.map { voiceSelections[it] ?: "shoon" }.filter { installedVoices[it] != true }.distinct()
+        if (missing.isNotEmpty()) {
+            missing.forEach { downloadVoicePack(it) }
+            screenMessage = "လိုအပ်တဲ့ voice pack များကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
+            return
+        }
+        ttsAllModeHolder.value = true
+        ttsQueueHolder.value = cues.indices.toList()
+        val first = ttsQueueHolder.value.firstOrNull() ?: return
+        ttsQueueHolder.value = ttsQueueHolder.value.drop(1)
+        startOfflineVoiceGeneration(first)
+    }
+
+    fun startNextQueuedVoice() {
+        val next = ttsQueueHolder.value.firstOrNull()
+        if (next == null) {
+            ttsBusy = false
+            screenMessage = "Subtitle အားလုံးအတွက် offline voice ဖန်တီးပြီးပါပြီ။"
+        } else {
+            ttsQueueHolder.value = ttsQueueHolder.value.drop(1)
+            startOfflineVoiceGeneration(next)
         }
     }
 
@@ -385,8 +350,6 @@ internal fun DubbingScreen(
         onDispose {
             latestActivePlayer.value?.runCatching { stop() }
             latestActivePlayer.value?.release()
-            latestRecorder.value?.runCatching { stop() }
-            latestRecorder.value?.release()
             ttsWebViewHolder.value?.stopLoading()
             ttsWebViewHolder.value?.destroy()
         }
@@ -400,7 +363,27 @@ internal fun DubbingScreen(
                     settings.allowFileAccess = true
                     settings.allowContentAccess = true
                     val assetLoader = WebViewAssetLoader.Builder()
-                        .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(viewContext))
+                        .addPathHandler("/assets/", object : WebViewAssetLoader.PathHandler {
+                            private val bundledAssets = WebViewAssetLoader.AssetsPathHandler(viewContext)
+
+                            override fun handle(path: String): android.webkit.WebResourceResponse? {
+                                val prefix = "yelinvoice/models/"
+                                if (path.startsWith(prefix)) {
+                                    val relative = path.removePrefix(prefix)
+                                    val separator = relative.indexOf('/')
+                                    if (separator > 0) {
+                                        val voice = relative.substring(0, separator)
+                                        val fileName = relative.substring(separator + 1)
+                                        val file = File(yelinvoicePackDirectory(viewContext, voice), fileName)
+                                        if (file.isFile) {
+                                            val mime = if (fileName.endsWith(".json")) "application/json" else "application/octet-stream"
+                                            return android.webkit.WebResourceResponse(mime, null, FileInputStream(file))
+                                        }
+                                    }
+                                }
+                                return bundledAssets.handle(path)
+                            }
+                        })
                         .build()
                     webViewClient = object : WebViewClient() {
                         override fun shouldInterceptRequest(view: WebView, request: android.webkit.WebResourceRequest): android.webkit.WebResourceResponse? {
@@ -421,10 +404,11 @@ internal fun DubbingScreen(
                         }
                         @JavascriptInterface fun onWav(@Suppress("UNUSED_PARAMETER") requestId: String, base64: String, sampleCount: Int, sampleRate: Int) {
                             val target = ttsTargetHolder.value
+                            val voice = voiceSelections[target] ?: "shoon"
                             dubbingScope.launch(Dispatchers.IO) {
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
-                                    val output = File(directory, "cue_${target}_yelinvoice_shoon.wav")
+                                    val output = File(directory, "cue_${target}_yelinvoice_${voice}.wav")
                                     FileOutputStream(output).use { it.write(Base64.decode(base64, Base64.DEFAULT)) }
                                     val durationMs = (sampleCount.toLong() * 1000L / sampleRate.coerceAtLeast(1)).coerceAtLeast(MIN_CLIP_MS)
                                     viewContext.mainExecutor.execute {
@@ -437,8 +421,12 @@ internal fun DubbingScreen(
                                             publishVoiceOffsets()
                                             publishVoiceTrimStarts()
                                             publishVoiceTrimDurations()
-                                            ttsBusy = false
-                                            screenMessage = "Subtitle ${target + 1} အတွက် shoon offline voice ကို သိမ်းပြီးပါပြီ။"
+                                            if (ttsAllModeHolder.value) {
+                                                startNextQueuedVoice()
+                                            } else {
+                                                ttsBusy = false
+                                                screenMessage = "Subtitle ${target + 1} အတွက် ${voiceDisplayName(voice)} offline voice ကို သိမ်းပြီးပါပြီ။"
+                                            }
                                         }
                                     }
                                 }.onFailure { error ->
@@ -459,7 +447,6 @@ internal fun DubbingScreen(
         Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             val (backInteraction, backSnappy) = rememberSnappyButton()
             IconButton(onClick = {
-                if (recordingIndex >= 0) stopRecording()
                 onBack()
             }, interactionSource = backInteraction, modifier = backSnappy) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
             Column(Modifier.weight(1f)) {
@@ -468,11 +455,11 @@ internal fun DubbingScreen(
             }
             val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
-                if (recordingIndex >= 0) stopRecording()
                 publishVoicePaths()
                 publishVoiceOffsets()
                 publishVoiceTrimDurations()
                 publishVoiceTrimStarts()
+                publishVoiceSelections()
                 onBack()
             }, interactionSource = doneInteraction, modifier = doneSnappy) { Text("Done", color = Color.White) }
         }
@@ -574,7 +561,7 @@ internal fun DubbingScreen(
                 }
             }
 
-            screenMessage?.let { Text(it, color = if (recordingIndex >= 0) Cyan else Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
+            screenMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
         }
 
         if (cues.isEmpty()) {
@@ -582,7 +569,7 @@ internal fun DubbingScreen(
                 Icon(Icons.Default.GraphicEq, null, tint = Violet, modifier = Modifier.size(42.dp))
                 Spacer(Modifier.height(10.dp))
                 Text("Generate or import subtitles first", color = Color.White, fontWeight = FontWeight.Bold)
-                Text("Timed subtitle cards will appear here for manual voice recording.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
+                Text("Timed subtitle cards will appear here for offline voice generation.", color = Color(0xFFA7ACBC), fontSize = 12.sp, textAlign = TextAlign.Center)
             }
         } else {
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
@@ -594,15 +581,27 @@ internal fun DubbingScreen(
                 Text("Subtitle ${safeIndex + 1} / ${cues.size}", color = Cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }, interactionSource = nextInteraction, modifier = nextSnappy) { Text("Next ›") }
             }
+            Button(
+                onClick = { generateAllOfflineVoices() },
+                enabled = !ttsBusy,
+                modifier = Modifier.fillMaxWidth().height(40.dp).padding(horizontal = 12.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(if (ttsBusy && ttsAllModeHolder.value) "Generating all voices…" else "All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            }
             SubtitleVoiceCard(
                 cue = selectedCue,
                 index = safeIndex,
                 active = safeIndex == activeIndex,
                 recordedFile = voicePaths[safeIndex]?.let(::File)?.takeIf { it.isFile },
                 playing = safeIndex == playingIndex,
-                recording = safeIndex == recordingIndex,
-                recordingElapsedMs = recordingElapsedMs,
                 generating = ttsBusy && ttsTargetHolder.value == safeIndex,
+                selectedVoice = voiceSelections[safeIndex] ?: "shoon",
+                voicePackInstalled = installedVoices[voiceSelections[safeIndex] ?: "shoon"] == true,
+                voiceDownloadProgress = downloadingVoices[voiceSelections[safeIndex] ?: "shoon"],
                 onTextChange = { index, text ->
                     stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
@@ -616,15 +615,13 @@ internal fun DubbingScreen(
                 },
                 onSeek = { positionMs = it; subtitleSeekRequestKey++ },
                 onPlayStop = { index -> if (playingIndex == index) stopVoicePreview() else startVoicePreview(index) },
-                onRecord = { index ->
-                    if (recordingIndex == index) stopRecording() else {
-                        if (recordingIndex >= 0) stopRecording()
-                        requestOrBeginRecording(index)
-                    }
+                onVoiceChange = { index, voice ->
+                    voiceSelections[index] = voice
+                    publishVoiceSelections()
+                    if (installedVoices[voice] != true) downloadVoicePack(voice)
                 },
                 onGenerate = { index -> generateOfflineVoice(index) },
                 onRemove = { index ->
-                    if (recordingIndex == index) stopRecording()
                     if (playingIndex == index) stopVoicePreview()
                     voicePaths.remove(index)?.let { File(it).delete() }
                     voiceTrimDurations.remove(index)
@@ -1116,7 +1113,7 @@ private fun VoiceAlignmentTimeline(
                                 // ---------- voice lane ----------
                                 drawRect(Color(0xFF1C2232), Offset(0f, voiceTopPx), Size(size.width, voicePx))
                                 if (voicePaths.isEmpty()) {
-                                    drawContext.canvas.nativeCanvas.drawText("Record a subtitle voice — its clip appears here", 8f * dens, voiceTopPx + voicePx / 2f + 4f * dens, hintPaint)
+                                    drawContext.canvas.nativeCanvas.drawText("Generate a subtitle voice — its clip appears here", 8f * dens, voiceTopPx + voicePx / 2f + 4f * dens, hintPaint)
                                 }
                                 cues.forEachIndexed { index, cue ->
                                     if (index !in validVoiceIndices) return@forEachIndexed
@@ -1187,7 +1184,7 @@ private fun VoiceAlignmentTimeline(
             }
         }
         Text(
-            if (voicePaths.isEmpty()) "Record a subtitle voice first; its clip will appear in the Voice track."
+            if (voicePaths.isEmpty()) "Generate a subtitle voice first; its clip will appear in the Voice track."
             else "Tap a clip to select · drag to move · drag white handles to trim · pinch to zoom",
             color = Color(0xFF7D8498), fontSize = 10.sp, modifier = Modifier.padding(top = 4.dp)
         )
@@ -1302,13 +1299,14 @@ private fun SubtitleVoiceCard(
     active: Boolean,
     recordedFile: File?,
     playing: Boolean,
-    recording: Boolean,
-    recordingElapsedMs: Long,
     generating: Boolean,
+    selectedVoice: String,
+    voicePackInstalled: Boolean,
+    voiceDownloadProgress: Float?,
     onTextChange: (Int, String) -> Unit,
     onSeek: (Long) -> Unit,
     onPlayStop: (Int) -> Unit,
-    onRecord: (Int) -> Unit,
+    onVoiceChange: (Int, String) -> Unit,
     onGenerate: (Int) -> Unit,
     onRemove: (Int) -> Unit
 ) {
@@ -1331,14 +1329,36 @@ private fun SubtitleVoiceCard(
                 Text(formatDubbingTime(duration), color = Cyan, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp))
             }
         }
+        var voiceMenuExpanded by remember { mutableStateOf(false) }
+        Box(Modifier.fillMaxWidth().padding(top = 7.dp)) {
+            Button(
+                onClick = { voiceMenuExpanded = true },
+                modifier = Modifier.fillMaxWidth().height(40.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30364A)),
+                shape = RoundedCornerShape(10.dp)
+            ) {
+                Text("Voice: ${voiceDisplayName(selectedVoice)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Text(
+                    when {
+                        voiceDownloadProgress != null -> "Downloading ${(voiceDownloadProgress * 100).toInt()}%"
+                        voicePackInstalled -> "Offline ready"
+                        else -> "Download required"
+                    },
+                    color = if (voicePackInstalled) Color(0xFF8DE7B0) else Color(0xFFFFD37D),
+                    fontSize = 8.sp
+                )
+            }
+            DropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
+                YelinvoiceVoices.forEach { voice ->
+                    DropdownMenuItem(
+                        text = { Text(voiceDisplayName(voice)) },
+                        onClick = { voiceMenuExpanded = false; onVoiceChange(index, voice) }
+                    )
+                }
+            }
+        }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
-            val (recInteraction, recSnappy) = rememberSnappyButton()
-            Button(onClick = { onRecord(index) }, interactionSource = recInteraction, modifier = recSnappy.weight(1f).height(42.dp), colors = ButtonDefaults.buttonColors(containerColor = if (recording) Color(0xFFB84C65) else Violet), shape = RoundedCornerShape(11.dp)) {
-                Icon(if (recording) Icons.Default.Stop else Icons.Default.RecordVoiceOver, null, modifier = Modifier.size(17.dp))
-                Spacer(Modifier.width(5.dp))
-                Text(if (recording) "Stop ${formatDubbingTime(recordingElapsedMs)}" else if (recordedFile != null) "Record again" else "Record voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
-            }
             val (genInteraction, genSnappy) = rememberSnappyButton()
             Button(
                 onClick = { onGenerate(index) },
@@ -1350,7 +1370,7 @@ private fun SubtitleVoiceCard(
             ) {
                 Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generating) "Generating…" else if (recordedFile != null) "Generate again" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (generating) "Generating…" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (recordedFile != null) {
                 val (remInteraction, remSnappy) = rememberSnappyButton()

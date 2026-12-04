@@ -30,16 +30,6 @@ jobs:
           yes | sdkmanager --licenses >/dev/null || true
           sdkmanager "platform-tools" "platforms;android-35" "build-tools;35.0.0"
 
-      - name: Prepare bundled Yelinvoice shoon model
-        run: |
-          set -euxo pipefail
-          mkdir -p app/src/main/assets/yelinvoice/models/shoon
-          curl --fail --location --retry 5 --retry-all-errors --output app/src/main/assets/yelinvoice/models/shoon/encoder.onnx "https://huggingface.co/yelin201875/Yelinvoice/resolve/main/onnx/shoon/encoder.onnx?download=true"
-          curl --fail --location --retry 5 --retry-all-errors --output app/src/main/assets/yelinvoice/models/shoon/decoder.onnx "https://huggingface.co/yelin201875/Yelinvoice/resolve/main/onnx/shoon/decoder.onnx?download=true"
-          curl --fail --location --retry 5 --retry-all-errors --output app/src/main/assets/yelinvoice/models/shoon/voice.json "https://huggingface.co/yelin201875/Yelinvoice/resolve/main/onnx/shoon/voice.json?download=true"
-          curl --fail --location --retry 5 --retry-all-errors --output app/src/main/assets/yelinvoice/YELINVOICE-LICENSE.txt "https://huggingface.co/yelin201875/Yelinvoice/raw/main/LICENSE"
-          curl --fail --location --retry 5 --retry-all-errors --output app/src/main/assets/yelinvoice/YELINVOICE-NOTICE.txt "https://huggingface.co/yelin201875/Yelinvoice/raw/main/NOTICE"
-
       - name: Build debug APK
         run: |
           chmod +x ./gradlew

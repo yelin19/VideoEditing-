@@ -9,6 +9,7 @@ ort.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
 ort.env.wasm.numThreads = 1;
 let synthesizer = null;
 let loading = null;
+let loadedVoice = '';
 const status = (message) => { document.getElementById('status').textContent = message; try { AndroidTts.onStatus(message); } catch (_) {} };
 const bytesToBase64 = (bytes) => {
   let out = '';
@@ -16,35 +17,42 @@ const bytesToBase64 = (bytes) => {
   for (let i = 0; i < bytes.length; i += step) out += String.fromCharCode(...bytes.subarray(i, Math.min(i + step, bytes.length)));
   return btoa(out);
 };
-async function getSynthesizer() {
-  if (synthesizer) return synthesizer;
+async function getSynthesizer(voice) {
+  if (synthesizer && loadedVoice === voice) return synthesizer;
+  if (synthesizer && loadedVoice !== voice) {
+    synthesizer.dispose();
+    synthesizer = null;
+  }
   if (!loading) {
     loading = (async () => {
-      status('Loading offline Yelinvoice model…');
-      const metadata = await fetch('./models/shoon/voice.json').then(r => { if (!r.ok) throw Error('voice metadata missing'); return r.json(); });
+      status(`Loading offline ${voice} voice model…`);
+      const base = `./models/${voice}`;
+      const metadata = await fetch(`${base}/voice.json`).then(r => { if (!r.ok) throw Error(`${voice} voice pack missing`); return r.json(); });
       status('Loading offline voice encoder…');
-      const encoderBytes = new Uint8Array(await fetch('./models/shoon/encoder.onnx').then(r => { if (!r.ok) throw Error('encoder missing'); return r.arrayBuffer(); }));
+      const encoderBytes = new Uint8Array(await fetch(`${base}/encoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} encoder missing`); return r.arrayBuffer(); }));
       const encoderSession = await ort.InferenceSession.create(encoderBytes);
       status('Loading offline voice decoder…');
-      const decoderBytes = new Uint8Array(await fetch('./models/shoon/decoder.onnx').then(r => { if (!r.ok) throw Error('decoder missing'); return r.arrayBuffer(); }));
+      const decoderBytes = new Uint8Array(await fetch(`${base}/decoder.onnx`).then(r => { if (!r.ok) throw Error(`${voice} decoder missing`); return r.arrayBuffer(); }));
       const decoderSession = await ort.InferenceSession.create(decoderBytes);
       synthesizer = SagaSynthesizer.fromSessions(ort, encoderSession, decoderSession, metadata);
-      status('Offline voice ready (shoon)');
+      loadedVoice = voice;
+      status(`Offline voice ready (${voice})`);
+      loading = null;
       return synthesizer;
-    })();
+    })().catch(error => { loading = null; throw error; });
   }
   return loading;
 }
-window.generateVoice = async (text) => {
+window.generateVoice = async (text, voice = 'shoon') => {
   const requestId = String(Date.now());
   try {
     if (!text || !text.trim()) throw Error('Subtitle text is empty');
-    const synth = await getSynthesizer();
+    const synth = await getSynthesizer(voice);
     status('Generating offline voice…');
     const samples = await synth.synthesize(text.trim());
     const wav = encodeWav(samples, synth.sampleRate);
     AndroidTts.onWav(requestId, bytesToBase64(wav), samples.length, synth.sampleRate);
-    status('Offline voice ready (shoon)');
+    status(`Offline voice ready (${voice})`);
   } catch (e) {
     try { AndroidTts.onError(requestId, String(e && e.message ? e.message : e)); } catch (_) {}
     status('Offline voice error');
