@@ -731,6 +731,16 @@ internal fun DubbingScreen(
                     }
                 }
             }
+            AllSubtitleVoicePicker(
+                cues = cues,
+                selectedVoices = voiceSelections.toMap(),
+                onVoiceChange = { index, voice ->
+                    if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
+                    voiceSelections[index] = voice
+                    publishVoiceSelections()
+                    if (installedVoices[voice] != true) downloadVoicePack(voice)
+                }
+            )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1504,6 +1514,55 @@ private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         runCatching { extractor.release() }
+    }
+}
+
+@Composable
+private fun AllSubtitleVoicePicker(
+    cues: List<SubtitleCue>,
+    selectedVoices: Map<Int, String>,
+    onVoiceChange: (Int, String) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Text(
+            "Select voice for each subtitle",
+            color = Color(0xFFA7ACBC),
+            fontSize = 10.sp,
+            fontWeight = FontWeight.Bold
+        )
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            cues.forEachIndexed { index, _ ->
+                var expanded by remember { mutableStateOf(false) }
+                val selected = selectedVoices[index] ?: "shoon"
+                Box {
+                    Button(
+                        onClick = { expanded = true },
+                        modifier = Modifier.width(122.dp).height(36.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30364A)),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                        shape = RoundedCornerShape(8.dp)
+                    ) {
+                        Text("Sub ${index + 1}: ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 9.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                        YelinvoiceVoices.forEach { voice ->
+                            DropdownMenuItem(
+                                text = { Text(voiceDisplayName(voice)) },
+                                onClick = {
+                                    expanded = false
+                                    onVoiceChange(index, voice)
+                                }
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
