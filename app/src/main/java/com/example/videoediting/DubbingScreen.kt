@@ -188,6 +188,9 @@ internal fun DubbingScreen(
     val ttsWebViewHolder = remember { mutableStateOf<WebView?>(null) }
     val ttsQueueHolder = remember { mutableStateOf<List<Int>>(emptyList()) }
     val ttsAllModeHolder = remember { mutableStateOf(false) }
+    val pronunciationRules = remember(context) {
+        mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
+    }
     val installedVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
             YelinvoiceVoices.forEach { put(it, isYelinvoiceVoiceInstalled(context, it)) }
@@ -277,6 +280,7 @@ internal fun DubbingScreen(
     fun startOfflineVoiceGeneration(index: Int) {
         val cue = cues.getOrNull(index) ?: return
         val voice = voiceSelections[index] ?: "shoon"
+        val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value)
         if (cue.text.isBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
             return
@@ -296,7 +300,7 @@ internal fun DubbingScreen(
         ttsBusy = true
         screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
         webView.post {
-            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(cue.text)}, ${JSONObject.quote(voice)})", null)
+            webView.evaluateJavascript("window.generateVoice(${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)})", null)
         }
     }
 
