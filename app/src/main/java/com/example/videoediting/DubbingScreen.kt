@@ -399,7 +399,7 @@ internal fun DubbingScreen(
                     settings.javaScriptEnabled = true
                     settings.allowFileAccess = true
                     settings.allowContentAccess = true
-                    val assetLoader = WebViewAssetLoader.Builder(viewContext)
+                    val assetLoader = WebViewAssetLoader.Builder()
                         .addPathHandler("/assets/", WebViewAssetLoader.AssetsPathHandler(viewContext))
                         .build()
                     webViewClient = object : WebViewClient() {
