@@ -132,7 +132,8 @@ Format ကို အတိအကျလိုက်နာပါ။ စက္က�
 ဥပမာ— [00:01.250 - 00:02.840] Child: Let me go.
 
 Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသာ သုံးပါ— Man, Woman, Child, Elderly
-မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကိုသုံးပါ— ကလေးမ → Child, ယောက်ကျားလေး → Man, ကျား → Man, မ → Woman
+အရေးကြီးသည်—အသက်ကို မကြည့်မီ အသံအရ ကျား/မ ကို အရင်ဆုံးခွဲပါ။ အသက်ကြီးသော်လည်း ယောက်ျားအသံဖြစ်လျှင် Man၊ မိန်းမအသံဖြစ်လျှင် Woman ဟုရေးပါ။ အသံအရ ကျား/မ မခွဲနိုင်မှသာ Elderly ကို fallback အဖြစ်သုံးပါ။
+မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေးမ → Child, ယောက်ကျားလေး → Man, ကျား → Man, မ → Woman, အဘိုး → Man, အဘွား → Woman
 
 အပိုင်း A စည်းမျဉ်းများ—
 1. မူရင်းဘာသာစကား၊ မူရင်းစကားလုံး၊ စကားပြောပုံနှင့် အာမေဍိတ်များကို မပြောင်းပါနှင့်။ စကားလုံးမထည့်၊ မဖြုတ်ပါနှင့်။
@@ -140,7 +141,7 @@ Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသ
 3. Speaker တစ်ယောက်၏ စကားကို တစ်ကြောင်းတည်း မရှည်စေဘဲ speaker ပြောင်းခြင်း၊ pause ရှည်ခြင်း၊ sentence ပြတ်ခြင်းတိုင်း သီးခြား cue ခွဲပါ။
 4. တစ်ချိန်တည်း လူ ၂ ယောက်ပြောလျှင် စာကြောင်း ၂ ကြောင်း သီးခြားရေးပြီး timestamp ထပ်ထားပါ။ ဘယ်သူ့ dialogue ကိုမှ မဖျက်ပါနှင့်။
 5. အသံမရှင်းသော စကားလုံးတစ်လုံးရှိမှသာ [inaudible] ဟု ထည့်ပါ။ ကျန်စာသားကို မခန့်မှန်းဖြည့်ပါနှင့်။
-6. Narrator သို့မဟုတ် စကားပြောသော တိရစ္ဆာန်ဇာတ်ကောင်ရှိလျှင် အသံအရ Man, Woman သို့မဟုတ် Elderly ကိုရွေးပြီး Narrator/Animal/Tiger label မသုံးပါနှင့်။ တိရစ္ဆာန်အမျိုးသားအသံကို Man၊ အမျိုးသမီးအသံကို Woman အဖြစ်သတ်မှတ်ပါ။
+6. Narrator သို့မဟုတ် စကားပြောသော တိရစ္ဆာန်ဇာတ်ကောင်ရှိလျှင် အသံအရ Man, Woman သို့မဟုတ် Elderly ကိုရွေးပြီး Narrator/Animal/Tiger label မသုံးပါနှင့်။ တိရစ္ဆာန်အမျိုးသားအသံကို Man၊ အမျိုးသမီးအသံကို Woman အဖြစ်သတ်မှတ်ပါ။ တိရစ္ဆာန်အသံတွင်လည်း အသက်ကြီးသည်ဟုသာ မရေးဘဲ အသံအရ ကျား/မ ကို ဦးစားပေးပါ။
 7. တိရစ္ဆာန်က မပြောဘဲ လှုပ်ရှားမှုသာရှိလျှင် လုံးဝမရေးပါနှင့်။
 8. Music၊ sound effect၊ background noise ကို dialogue အဖြစ် မရေးပါနှင့်။
 9. အဆုံးတွင် Action၊ scene description၊ explanation၊ summary၊ translation မထည့်ပါနှင့်။ Timestamped dialogue script ပဲ ထုတ်ပေးပါ။"""
@@ -1946,10 +1947,10 @@ private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
     val normalized = originalLabel.lowercase()
         .replace(Regex("[^a-z\\u00C0-\\uFFFF]"), "")
     val speaker = when (normalized) {
-        "man", "male", "boy", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
-        "woman", "female", "girl", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
+        "man", "male", "boy", "oldman", "grandpa", "အဘိုး", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
+        "woman", "female", "girl", "oldwoman", "grandma", "granny", "အဘွား", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
         "child", "kid", "ကလေး" -> SpeakerType.CHILD
-        "elderly", "oldman", "oldwoman", "grandpa", "grandma", "granny", "လူကြီး", "အဘိုး", "အဘွား" -> SpeakerType.ELDERLY
+        "elderly", "လူကြီး", "လူအို" -> SpeakerType.ELDERLY
         else -> SpeakerType.UNKNOWN
     }
     return speaker to match.groupValues[2].trim()
