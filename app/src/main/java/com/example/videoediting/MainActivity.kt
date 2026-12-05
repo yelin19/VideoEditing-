@@ -124,27 +124,33 @@ private const val OUTPUT_WIDTH = 720
 private const val OUTPUT_HEIGHT = 1280
 private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
-private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ထဲက စကားပြောတွေကို မူရင်းဘာသာစကားအတိုင်းပဲ transcription ပြုလုပ်ပေးပါ။ ဘာသာမပြန်ပါနှင့်။
+private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ကို frame-by-frame နဲ့ audio ကို အကြိမ်ကြိမ်စစ်ပြီး မူရင်းစကားပြောနဲ့ မြင်ရတဲ့ လှုပ်ရှားမှုကို တိတိကျကျ ခွဲခြမ်းပေးပါ။ မမြင်ရတာ၊ မကြားရတာကို မခန့်မှန်းပါနှင့်။ မူရင်း dialogue ကို ဘာသာမပြန်ပါနှင့်။
 
-APK ထဲသို့ တိုက်ရိုက်ထည့်သုံးနိုင်ရန် အောက်ပါ format အတိုင်းရေးပါ—
+အဖြေကို အပိုင်း ၂ ပိုင်းပေးပါ။
 
+အပိုင်း A — APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script
+Format ကို အတိအကျလိုက်နာပါ—
 [MM:SS - MM:SS] Speaker: Original dialogue
 
-Speaker ကို အောက်ပါ ၄ မျိုးထဲမှ တစ်မျိုးအဖြစ် သတ်မှတ်ပါ— Man, Woman, Child, Elderly
+Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသာ သုံးပါ— Man, Woman, Child, Elderly
+မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကိုသုံးပါ— ကလေးမ → Child, ယောက်ကျားလေး → Man, ကျား → Man, မ → Woman
 
-လိုအပ်ချက်များ—
-1. မူရင်းဘာသာစကားကို မပြောင်းပါနှင့်။
-2. Dialogue တစ်ကြောင်းချင်းစီကို timestamp အတိအကျဖြင့်ရေးပြီး Speaker label ကို မဖြစ်မနေထည့်ပါ။
-3. အသံတစ်ချိန်တည်း ထပ်ကြားရင် စာကြောင်းနှစ်ကြောင်းအဖြစ် သီးခြားရေးပါ။ Timestamp ထပ်နေလည်း ရပါတယ်။
-4. Narrator ရှိပါက Man, Woman သို့မဟုတ် Elderly ထဲမှ သင့်တော်ရာကို ရွေးပါ။ Narrator label မသုံးပါနှင့်။
-5. Music၊ sound effect၊ background noise များကို မရေးပါနှင့်။
-6. အသံမရှင်းလျှင် context နှင့် အသံအရ အနီးစပ်ဆုံး speaker category ကို ရွေးပါ။
-7. အဆုံးတွင် explanation၊ translation၊ summary မထည့်ပါနှင့်။ Timestamped script ပဲ ထုတ်ပေးပါ။
+အပိုင်း A စည်းမျဉ်းများ—
+1. မူရင်းဘာသာစကား၊ မူရင်းစကားလုံး၊ စကားပြောပုံနှင့် အာမေဍိတ်များကို မပြောင်းပါနှင့်။ စကားလုံးမထည့်၊ မဖြုတ်ပါနှင့်။
+2. စကားပြောစတင်ချိန်နှင့် ပြီးဆုံးချိန်ကို audio အရ တတ်နိုင်သမျှ အတိအကျရေးပါ။ Video time မခန့်မှန်းပါနှင့်။
+3. တစ်ချိန်တည်း လူ ၂ ယောက်ပြောလျှင် စာကြောင်း ၂ ကြောင်း သီးခြားရေးပြီး timestamp ထပ်ထားပါ။ ဘယ်သူ့ dialogue ကိုမှ မဖျက်ပါနှင့်။
+4. အသံမရှင်းသော စကားလုံးတစ်လုံးရှိမှသာ [inaudible] ဟု ထည့်ပါ။ ကျန်စာသားကို မခန့်မှန်းဖြည့်ပါနှင့်။
+5. Narrator ရှိလျှင် အသံအရ Man, Woman သို့မဟုတ် Elderly ကိုရွေးပြီး Narrator label မသုံးပါနှင့်။
+6. Music၊ sound effect၊ background noise ကို dialogue အဖြစ် မရေးပါနှင့်။
 
-ဥပမာ—
-[00:00 - 00:01] Child: Ta-da!
-[00:01 - 00:02] Man: Let me go.
-[00:02 - 00:05] Woman: Stay away from me."""
+အပိုင်း B — မြင်ရသော လှုပ်ရှားမှု/လုပ်ဆောင်ချက် မှတ်တမ်း
+Format— [MM:SS - MM:SS] Action: တကယ်မြင်ရသော လှုပ်ရှားမှု
+1. လူ၊ တိရစ္ဆာန်၊ ပစ္စည်းတို့၏ မြင်ရသော လှုပ်ရှားမှုကိုသာ ရေးပါ။ စိတ်ခံစားချက် သို့မဟုတ် မမြင်ရသောအကြောင်းကို မခန့်မှန်းပါနှင့်။
+2. လှုပ်ရှားမှုစတင်ချိန်နှင့် ပြီးဆုံးချိန်ကို video frame အရရေးပါ။
+3. တစ်ချိန်တည်း လှုပ်ရှားမှုများရှိလျှင် သီးခြားစာကြောင်းများရေးပါ။
+4. Action စာကြောင်းများကို အပိုင်း A ထဲ မထည့်ပါနှင့်။ အပိုင်း A ကိုသာ APK ထဲ paste လုပ်ရပါမည်။
+
+အပိုင်း A နှင့် အပိုင်း B အပြင် explanation၊ summary၊ translation မထည့်ပါနှင့်။"""
 private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp ပါသော script ကို မြန်မာဘာသာသို့ ဘာသာပြန်ပေးပါ။
 
 အဓိကလိုက်နာရန်—
