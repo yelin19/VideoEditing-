@@ -129,19 +129,21 @@ private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ကို frame-
 အဖြေကို အပိုင်း ၂ ပိုင်းပေးပါ။
 
 အပိုင်း A — APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script
-Format ကို အတိအကျလိုက်နာပါ—
-[MM:SS - MM:SS] Speaker: Original dialogue
+Format ကို အတိအကျလိုက်နာပါ။ စက္ကန့်ကို မပတ်လည်ဘဲ millisecond ၃ လုံးအထိ ရေးပါ—
+[MM:SS.mmm - MM:SS.mmm] Speaker: Original dialogue
+ဥပမာ— [00:01.250 - 00:02.840] Child: Let me go.
 
 Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသာ သုံးပါ— Man, Woman, Child, Elderly
 မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကိုသုံးပါ— ကလေးမ → Child, ယောက်ကျားလေး → Man, ကျား → Man, မ → Woman
 
 အပိုင်း A စည်းမျဉ်းများ—
 1. မူရင်းဘာသာစကား၊ မူရင်းစကားလုံး၊ စကားပြောပုံနှင့် အာမေဍိတ်များကို မပြောင်းပါနှင့်။ စကားလုံးမထည့်၊ မဖြုတ်ပါနှင့်။
-2. စကားပြောစတင်ချိန်နှင့် ပြီးဆုံးချိန်ကို audio အရ တတ်နိုင်သမျှ အတိအကျရေးပါ။ Video time မခန့်မှန်းပါနှင့်။
-3. တစ်ချိန်တည်း လူ ၂ ယောက်ပြောလျှင် စာကြောင်း ၂ ကြောင်း သီးခြားရေးပြီး timestamp ထပ်ထားပါ။ ဘယ်သူ့ dialogue ကိုမှ မဖျက်ပါနှင့်။
-4. အသံမရှင်းသော စကားလုံးတစ်လုံးရှိမှသာ [inaudible] ဟု ထည့်ပါ။ ကျန်စာသားကို မခန့်မှန်းဖြည့်ပါနှင့်။
-5. Narrator ရှိလျှင် အသံအရ Man, Woman သို့မဟုတ် Elderly ကိုရွေးပြီး Narrator label မသုံးပါနှင့်။
-6. Music၊ sound effect၊ background noise ကို dialogue အဖြစ် မရေးပါနှင့်။
+2. စကားလုံးပထမဆုံးထွက်သည့် audio frame မှ start time၊ စကားသံလုံးဝရပ်သည့် frame မှ end time ကိုယူပါ။ စက္ကန့်ပြည့်သို့ မပတ်လည်ပါနှင့်။
+3. Speaker တစ်ယောက်၏ စကားကို တစ်ကြောင်းတည်း မရှည်စေဘဲ speaker ပြောင်းခြင်း၊ pause ရှည်ခြင်း၊ sentence ပြတ်ခြင်းတိုင်း သီးခြား cue ခွဲပါ။
+4. တစ်ချိန်တည်း လူ ၂ ယောက်ပြောလျှင် စာကြောင်း ၂ ကြောင်း သီးခြားရေးပြီး timestamp ထပ်ထားပါ။ ဘယ်သူ့ dialogue ကိုမှ မဖျက်ပါနှင့်။
+5. အသံမရှင်းသော စကားလုံးတစ်လုံးရှိမှသာ [inaudible] ဟု ထည့်ပါ။ ကျန်စာသားကို မခန့်မှန်းဖြည့်ပါနှင့်။
+6. Narrator ရှိလျှင် အသံအရ Man, Woman သို့မဟုတ် Elderly ကိုရွေးပြီး Narrator label မသုံးပါနှင့်။
+7. Music၊ sound effect၊ background noise ကို dialogue အဖြစ် မရေးပါနှင့်။
 
 အပိုင်း B — မြင်ရသော လှုပ်ရှားမှု/လုပ်ဆောင်ချက် မှတ်တမ်း
 Format— [MM:SS - MM:SS] Action: တကယ်မြင်ရသော လှုပ်ရှားမှု
@@ -154,7 +156,7 @@ Format— [MM:SS - MM:SS] Action: တကယ်မြင်ရသော လှု
 private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp ပါသော script ကို မြန်မာဘာသာသို့ ဘာသာပြန်ပေးပါ။
 
 အဓိကလိုက်နာရန်—
-1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS - MM:SS] format ကို အတိအကျထိန်းသိမ်းပါ။
+1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS.mmm - MM:SS.mmm] format နှင့် millisecond များကို အတိအကျထိန်းသိမ်းပါ။
 2. Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။
 3. Man, Woman, Child, Elderly dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
 4. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
