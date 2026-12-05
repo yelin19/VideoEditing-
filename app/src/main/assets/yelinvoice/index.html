@@ -6,7 +6,12 @@ import * as ort from './vendor/ort.wasm.bundle.min.mjs';
 import { SagaSynthesizer, encodeWav } from './sagapyaw.mjs';
 
 ort.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
-ort.env.wasm.numThreads = 1;
+// WebView is normally not cross-origin isolated, so keep a safe single-thread fallback.
+// With COOP/COEP headers from Android, SharedArrayBuffer becomes available and the
+// encoder/decoder can use multiple WASM worker threads like the faster reference app.
+const wasmIsolated = typeof crossOriginIsolated !== 'undefined' && crossOriginIsolated && typeof SharedArrayBuffer !== 'undefined';
+const wasmThreads = wasmIsolated ? Math.min(4, Math.max(2, Math.ceil((navigator.hardwareConcurrency || 2) / 2))) : 1;
+ort.env.wasm.numThreads = wasmThreads;
 let synthesizer = null;
 let loadedVoice = '';
 // Every job (preload / generate) runs one after another so two voices are never loaded at once.
@@ -116,4 +121,5 @@ window.generateVoice = (text, voice = 'shoon', speed = 1, requestId = '') => enq
 window.addEventListener('error', e => { try { AndroidTts.onError('', String(e.message || e.error || e)); } catch (_) {} });
 window.addEventListener('unhandledrejection', e => { try { AndroidTts.onError('', String(e.reason && e.reason.message ? e.reason.message : e.reason)); } catch (_) {} });
 status('Offline voice bridge ready');
+try { AndroidTts.onStatus(`WASM inference threads: ${wasmThreads}`); } catch (_) {}
 </script></body></html>

@@ -549,6 +549,16 @@ internal fun DubbingScreen(
                         .addPathHandler("/assets/", object : WebViewAssetLoader.PathHandler {
                             private val bundledAssets = WebViewAssetLoader.AssetsPathHandler(viewContext)
 
+                            private fun isolated(response: android.webkit.WebResourceResponse?): android.webkit.WebResourceResponse? {
+                                if (response == null) return null
+                                val headers = (response.responseHeaders ?: emptyMap()).toMutableMap()
+                                headers["Cross-Origin-Opener-Policy"] = "same-origin"
+                                headers["Cross-Origin-Embedder-Policy"] = "require-corp"
+                                headers["Cross-Origin-Resource-Policy"] = "same-origin"
+                                response.responseHeaders = headers
+                                return response
+                            }
+
                             override fun handle(path: String): android.webkit.WebResourceResponse? {
                                 val prefix = "yelinvoice/models/"
                                 if (path.startsWith(prefix)) {
@@ -560,11 +570,11 @@ internal fun DubbingScreen(
                                         val file = File(yelinvoicePackDirectory(viewContext, voice), fileName)
                                         if (file.isFile) {
                                             val mime = if (fileName.endsWith(".json")) "application/json" else "application/octet-stream"
-                                            return android.webkit.WebResourceResponse(mime, null, FileInputStream(file))
+                                            return isolated(android.webkit.WebResourceResponse(mime, null, FileInputStream(file)))
                                         }
                                     }
                                 }
-                                return bundledAssets.handle(path)
+                                return isolated(bundledAssets.handle(path))
                             }
                         })
                         .build()
