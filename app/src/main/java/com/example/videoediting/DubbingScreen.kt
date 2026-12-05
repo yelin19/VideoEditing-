@@ -1828,45 +1828,40 @@ private fun AllSubtitleVoicePicker(
                 Text("Apply to all", color = Color(0xFFB7F6FF), fontSize = 9.sp)
             }
             DropdownMenu(expanded = allVoiceMenuExpanded, onDismissRequest = { allVoiceMenuExpanded = false }) {
-                YelinvoiceVoices.forEach { voice ->
+                YelinvoiceVoicePacks.forEach { pack ->
+                    val selected = (allSelectedVoice ?: "") == pack.id
+                    val installed = installedVoices[pack.id] == true
+                    val resumable = resumableVoices[pack.id] == true
+                    val progress = downloadingVoices[pack.id]
                     DropdownMenuItem(
-                        text = { Text("All subtitles → ${voiceDisplayName(voice)}") },
+                        text = {
+                            Column {
+                                Text(
+                                    if (selected) "✓ ${pack.displayName}" else pack.displayName,
+                                    color = if (selected) Cyan else Color.White,
+                                    fontSize = 11.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                                Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                            }
+                        },
                         onClick = {
                             allVoiceMenuExpanded = false
-                            onAllVoiceChange(voice)
+                            onAllVoiceChange(pack.id)
+                        },
+                        trailingIcon = {
+                            when {
+                                installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 8.sp)
+                                progress != null -> Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
+                                else -> OutlinedButton(
+                                    onClick = { onDownloadVoice(pack.id) },
+                                    modifier = Modifier.height(29.dp),
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp),
+                                    shape = RoundedCornerShape(7.dp)
+                                ) { Text(if (resumable) "Resume" else "Download", fontSize = 8.sp) }
+                            }
                         }
                     )
-                }
-            }
-        }
-        Column(Modifier.fillMaxWidth().padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-            YelinvoiceVoicePacks.forEach { pack ->
-                val selected = (allSelectedVoice ?: "") == pack.id
-                val installed = installedVoices[pack.id] == true
-                val resumable = resumableVoices[pack.id] == true
-                val progress = downloadingVoices[pack.id]
-                Row(
-                    modifier = Modifier.fillMaxWidth()
-                        .clip(RoundedCornerShape(8.dp))
-                        .background(if (selected) Color(0xFF1D5963) else Color(0xFF202536))
-                        .border(if (selected) 1.dp else 0.dp, Cyan, RoundedCornerShape(8.dp))
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Column(Modifier.weight(1f).clickable { onAllVoiceChange(pack.id) }) {
-                        Text(pack.displayName, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-                        Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
-                    }
-                    when {
-                        installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
-                        progress != null -> Text("Downloading ${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
-                        else -> OutlinedButton(
-                            onClick = { onDownloadVoice(pack.id) },
-                            modifier = Modifier.height(30.dp),
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
-                            shape = RoundedCornerShape(7.dp)
-                        ) { Text(if (resumable) "Resume" else "Download", fontSize = 9.sp) }
-                    }
                 }
             }
         }
