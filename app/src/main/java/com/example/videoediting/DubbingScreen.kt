@@ -875,13 +875,15 @@ internal fun DubbingScreen(
             AllSubtitleVoicePicker(
                 cues = cues,
                 selectedVoices = voiceSelections.toMap(),
+                installedVoices = installedVoices.toMap(),
+                downloadingVoices = downloadingVoices.toMap(),
                 onAllVoiceChange = { voice ->
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
                     allGenerateVoice.value = voice
                     cues.indices.forEach { index -> voiceSelections[index] = voice }
                     publishVoiceSelections()
-                    if (installedVoices[voice] != true) downloadVoicePack(voice)
-                }
+                },
+                onDownloadVoice = { voice -> downloadVoicePack(voice) }
             )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
@@ -1789,7 +1791,10 @@ private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
 private fun AllSubtitleVoicePicker(
     cues: List<SubtitleCue>,
     selectedVoices: Map<Int, String>,
-    onAllVoiceChange: (String) -> Unit
+    installedVoices: Map<String, Boolean>,
+    downloadingVoices: Map<String, Float>,
+    onAllVoiceChange: (String) -> Unit,
+    onDownloadVoice: (String) -> Unit
 ) {
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         var allVoiceMenuExpanded by remember { mutableStateOf(false) }
@@ -1821,6 +1826,36 @@ private fun AllSubtitleVoicePicker(
                             onAllVoiceChange(voice)
                         }
                     )
+                }
+            }
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 5.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
+            YelinvoiceVoicePacks.forEach { pack ->
+                val selected = (allSelectedVoice ?: "") == pack.id
+                val installed = installedVoices[pack.id] == true
+                val progress = downloadingVoices[pack.id]
+                Row(
+                    modifier = Modifier.fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .background(if (selected) Color(0xFF1D5963) else Color(0xFF202536))
+                        .border(if (selected) 1.dp else 0.dp, Cyan, RoundedCornerShape(8.dp))
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f).clickable { onAllVoiceChange(pack.id) }) {
+                        Text(pack.displayName, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                    }
+                    when {
+                        installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
+                        progress != null -> Text("Downloading ${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
+                        else -> OutlinedButton(
+                            onClick = { onDownloadVoice(pack.id) },
+                            modifier = Modifier.height(30.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
+                            shape = RoundedCornerShape(7.dp)
+                        ) { Text("Download", fontSize = 9.sp) }
+                    }
                 }
             }
         }
