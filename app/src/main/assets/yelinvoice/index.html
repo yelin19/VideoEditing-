@@ -83,20 +83,31 @@ window.preloadVoice = (voice = 'shoon') => enqueue(async () => {
   }
 });
 window.generateVoice = (text, voice = 'shoon', speed = 1, requestId = '') => enqueue(async () => {
+  let heartbeat = null;
   try {
     if (!text || !text.trim()) throw Error('Subtitle text is empty');
-    progress(requestId, 5, 'queued');
+    progress(requestId, 1, 'queued');
     const synth = await loadVoice(voice);
     progress(requestId, 25, 'model ready');
     status('Generating offline voice…');
     progress(requestId, 35, 'generating');
+    // SagaPyaw does not expose token-level progress. Keep the UI moving while
+    // synthesis runs, but reserve 78-100% for completed synthesis, encoding,
+    // and Android-side WAV saving so 100% always means the file is ready.
+    let displayed = 35;
+    heartbeat = setInterval(() => {
+      displayed = Math.min(77, displayed + 1);
+      progress(requestId, displayed, 'generating');
+    }, 250);
     const samples = adjustSpeed(await synthesizeRobust(synth, text.trim()), speed);
+    if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
     progress(requestId, 78, 'audio generated');
     const wav = encodeWav(samples, synth.sampleRate);
     progress(requestId, 90, 'encoding');
     AndroidTts.onWav(String(requestId), bytesToBase64(wav), samples.length, synth.sampleRate);
     status(`Offline voice ready (${voice})`);
   } catch (e) {
+    if (heartbeat) { clearInterval(heartbeat); heartbeat = null; }
     try { AndroidTts.onError(String(requestId), String(e && e.message ? e.message : e)); } catch (_) {}
     status('Offline voice error');
   }
