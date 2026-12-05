@@ -391,7 +391,7 @@ internal fun DubbingScreen(
         val preparedJson = withTimeoutOrNull(30_000L) {
             webView.evaluateJavascript(
                 "(function run(n){ if (window.prepareNativeInputs) { window.prepareNativeInputs(" +
-                    "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, ${JSONObject.quote(\"$serial|$index\")}); } " +
+                    "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, ${JSONObject.quote("$serial|$index")}); } " +
                     "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);",
                 null
             )
