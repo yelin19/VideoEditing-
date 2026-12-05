@@ -282,6 +282,57 @@ private fun EditorScreen() {
     var activeTransformer by remember { mutableStateOf<Transformer?>(null) }
     var tempOutput by remember { mutableStateOf<File?>(null) }
 
+    fun resetEditorAfterExport() {
+        videoUri = null
+        audioUri = null
+        mirror = false
+        zoom = 1.08f
+        warmEnabled = true
+        warmAmount = .30f
+        muteOriginal = true
+        videoAudioVolume = .8f
+        replacementAudioEnabled = true
+        replacementAudioVolume = .9f
+        blurEnabled = true
+        blurRect = BlurRect()
+        blurStrength = .92f
+        logoPosition = LogoPosition()
+        logoScale = 1f
+        borderColorHex = "#9C7BFF"
+        scrollingCaption = ""
+        subtitleScript = ""
+        subtitleCues = emptyList()
+        subtitleOffsetMs = 0f
+        subtitleFontSp = 12f
+        subtitleColorHex = "#FFFFFF"
+        subtitlePositionX = .5f
+        subtitlePositionY = .83f
+        voiceTracks = emptyMap()
+        voiceOffsets = emptyMap()
+        voiceTrimDurations = emptyMap()
+        voiceTrimStarts = emptyMap()
+        voiceSelections = emptyMap()
+        voiceSpeeds = emptyMap()
+        previewPositionMs = 0L
+        subtitlePreviewRestartKey++
+        showDubbingScreen = false
+        selectedPresetName = null
+        prefs.edit().apply {
+            listOf(
+                "draft_video_uri", "draft_audio_uri", "draft_mirror", "draft_zoom",
+                "draft_warm_enabled", "draft_warm_amount", "draft_mute_original", "draft_video_volume",
+                "draft_audio_enabled", "draft_audio_volume", "draft_blur_enabled", "draft_blur_x",
+                "draft_blur_y", "draft_blur_w", "draft_blur_h", "draft_blur_strength",
+                "draft_scrolling_caption", "draft_subtitle_script", "draft_subtitle_offset",
+                "draft_subtitle_font", "draft_subtitle_color", "draft_subtitle_x", "draft_subtitle_y",
+                "draft_voice_tracks", "draft_voice_offsets", "draft_voice_trim_durations",
+                "draft_voice_trim_starts", "draft_voice_selections", "draft_voice_speeds",
+                "border_color", "scrolling_caption", "subtitle_color", "logo_x", "logo_y", "logo_scale"
+            ).forEach(::remove)
+            apply()
+        }
+    }
+
     val imagePicker = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
         if (uri != null) runCatching { saveLogoPermanently(context, uri) }
             .onSuccess { file ->
@@ -741,7 +792,14 @@ private fun EditorScreen() {
                                 activeTransformer = null
                                 screenScope.launch {
                                     runCatching { withContext(Dispatchers.IO) { saveToGallery(context, temp) } }
-                                        .onSuccess { uri -> withContext(Dispatchers.IO) { temp.delete() }; exporting = false; progress = 1f; Toast.makeText(context, "Export saved to Movies/VideoEditing", Toast.LENGTH_LONG).show(); message = "Video exported successfully to your Gallery.\n$uri" }
+                                        .onSuccess { uri ->
+                                            withContext(Dispatchers.IO) { temp.delete() }
+                                            resetEditorAfterExport()
+                                            exporting = false
+                                            progress = 1f
+                                            Toast.makeText(context, "Export saved to Movies/VideoEditing. Editor reset for a new video.", Toast.LENGTH_LONG).show()
+                                            message = "Video exported successfully to your Gallery.\n$uri\n\nEditor reset. You can start a new video now."
+                                        }
                                         .onFailure { withContext(Dispatchers.IO) { temp.delete() }; exporting = false; message = "The render finished, but the MP4 could not be saved to Gallery: ${it.message}" }
                                 }
                             }
