@@ -974,6 +974,11 @@ internal fun DubbingScreen(
                 },
                 text = {
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(
+                            "စီနည်းနမူနာ:\nနဂါး=နက်ဂါး\nYelinvoice=ယဲလင်းဗွိုက်စ်\n# ဒီလိုင်းကို comment အဖြစ်ကျော်မည်\n\nအပေါ်မှအောက်သို့ အစဉ်လိုက်အစားထိုးမည်။ Video ပေါ်က Subtitle စာသားကို မပြောင်းပါ။",
+                            color = Color(0xFFB7F6FF),
+                            fontSize = 11.sp
+                        )
                         OutlinedTextField(
                             value = dictionaryText,
                             onValueChange = { dictionaryText = it },
