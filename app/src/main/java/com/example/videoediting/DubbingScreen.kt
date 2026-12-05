@@ -2211,8 +2211,10 @@ private fun timelineProgress(positionMs: Long, cues: List<SubtitleCue>): Float {
 }
 
 private fun formatDubbingTime(milliseconds: Long): String {
-    val totalSeconds = milliseconds.coerceAtLeast(0L) / 1000L
-    return "%02d:%02d".format(totalSeconds / 60L, totalSeconds % 60L)
+    val safeMs = milliseconds.coerceAtLeast(0L)
+    val totalSeconds = safeMs / 1000L
+    val remainingMs = safeMs % 1000L
+    return "%02d:%02d.%03d".format(totalSeconds / 60L, totalSeconds % 60L, remainingMs)
 }
 
 private fun extractTimelineThumbnails(context: android.content.Context, uri: Uri, totalMs: Long): List<ImageBitmap> {
