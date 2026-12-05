@@ -2,6 +2,7 @@ package com.example.videoediting
 
 import android.content.Context
 import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import kotlinx.coroutines.Dispatchers
@@ -68,7 +69,7 @@ internal suspend fun downloadYelinvoiceVoice(
                 val total = (resumedBytes + connection.contentLengthLong).coerceAtLeast(1L)
                 onProgress(((fileIndex + (resumedBytes.toFloat() / total)).toFloat() / MODEL_FILES.size).coerceIn(0f, 1f))
                 connection.inputStream.use { input ->
-                    partial.outputStream(append = append).use { output ->
+                    FileOutputStream(partial, append).use { output ->
                         val buffer = ByteArray(128 * 1024)
                         var copied = resumedBytes
                         var read: Int
