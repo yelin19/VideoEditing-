@@ -217,11 +217,6 @@ private fun EditorScreen() {
     var voiceSpeeds by remember { mutableStateOf(loadVoiceSpeeds(prefs)) }
     var subtitlePreviewRestartKey by remember { mutableIntStateOf(0) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
-    val naraSar = remember(context) { NaraSarTranscriber(context) }
-    var naraModelReady by remember { mutableStateOf(naraSar.isModelInstalled()) }
-    var naraDownloading by remember { mutableStateOf(false) }
-    var naraDownloadProgress by remember { mutableFloatStateOf(0f) }
-    var naraTranscribing by remember { mutableStateOf(false) }
     var showDubbingScreen by remember { mutableStateOf(false) }
     var previewCanvasWidthPx by remember { mutableFloatStateOf(0f) }
     var previewPositionMs by remember { mutableLongStateOf(0L) }
@@ -478,61 +473,6 @@ private fun EditorScreen() {
                     .onFailure { message = it.message ?: "Check the subtitle line format and timing." }
             }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Apply subtitles") }
             OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/plain", "application/x-subrip", "text/srt", "*/*")) }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Import .txt / .srt") }
-        }
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF242033)).padding(12.dp)) {
-            Text("BURMESE AUTO-SUBTITLES", color = Accent, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-            Text(
-                if (audioUri == null) "Add replacement audio below first. The selected added audio will be transcribed on this device."
-                else if (!naraModelReady) "Download the Nara SAR Burmese speech engine after installing the APK (about 450 MB)."
-                else "Ready to transcribe the selected added audio offline. Review the generated timing and text before export.",
-                color = Color(0xFFB9B1CC), fontSize = 11.sp
-            )
-            Spacer(Modifier.height(7.dp))
-            if (!naraModelReady) {
-                Button(
-                    enabled = !naraDownloading,
-                    onClick = {
-                        naraDownloading = true
-                        naraDownloadProgress = 0f
-                        screenScope.launch {
-                            runCatching {
-                                naraSar.downloadModel { value -> naraDownloadProgress = value }
-                            }.onSuccess {
-                                naraModelReady = true
-                                message = "Burmese subtitle engine downloaded. You can now generate subtitles from added audio."
-                            }.onFailure { message = it.message ?: "Could not download the Burmese subtitle engine." }
-                            naraDownloading = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(44.dp), shape = RoundedCornerShape(13.dp)
-                ) { Text(if (naraDownloading) "Downloading ${(naraDownloadProgress * 100).roundToInt()}%" else "Download Burmese subtitle engine") }
-            } else {
-                Button(
-                    enabled = audioUri != null && !naraTranscribing,
-                    onClick = {
-                        val selectedAudio = audioUri ?: return@Button
-                        naraTranscribing = true
-                        screenScope.launch {
-                            runCatching { naraSar.transcribe(selectedAudio) }
-                                .onSuccess { cues ->
-                                    voiceTracks = emptyMap()
-                                    voiceOffsets = emptyMap()
-                                    voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
-                                    subtitleCues = cues
-                                    subtitleColorHex = "#FFFFFF"
-                                    subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" }
-                                    previewPositionMs = 0L
-                                    subtitlePreviewRestartKey++
-                                    message = "Generated ${cues.size} Burmese subtitle lines from the added audio. Please review the text before export."
-                                }
-                                .onFailure { message = it.message ?: "Could not transcribe the added audio." }
-                            naraTranscribing = false
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth().height(44.dp), shape = RoundedCornerShape(13.dp)
-                ) { Text(if (naraTranscribing) "Generating Burmese subtitles…" else "Generate subtitles from added audio") }
-            }
-            Text("Powered by Nara SAR · Apache-2.0 · offline CPU inference", color = Color(0xFF85809A), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp))
         }
         if (subtitleCues.isNotEmpty()) {
             Text("${subtitleCues.size} subtitle lines loaded · edit the text above, then Apply again", color = Color(0xFFA7ACBC), fontSize = 11.sp)
