@@ -222,6 +222,8 @@ internal fun DubbingScreen(
     val ttsLoadedVoice = remember { mutableStateOf("") }
     val ttsDoneCount = remember { mutableIntStateOf(0) }
     val ttsTotalCount = remember { mutableIntStateOf(0) }
+    val ttsProcessedCount = remember { mutableIntStateOf(0) }
+    val ttsProgress = remember { mutableStateMapOf<Int, Int>() }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
@@ -369,6 +371,7 @@ internal fun DubbingScreen(
         val serial = ttsSerial[0]
         val deferred = CompletableDeferred<String>()
         ttsTargetHolder.value = index
+        ttsProgress[index] = 1
         ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, deferred)
         val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
             "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
@@ -423,6 +426,7 @@ internal fun DubbingScreen(
         ttsAllModeHolder.value = true
         ttsBusy = true
         ttsDoneCount.intValue = 0
+        ttsProcessedCount.intValue = 0
         ttsTotalCount.intValue = indices.size
         screenMessage = "${voiceDisplayName(masterVoice)} ဖြင့် Subtitle ${indices.size} ခုအတွက် offline voice ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
@@ -437,6 +441,7 @@ internal fun DubbingScreen(
                     // one bad subtitle must never stop the rest of the queue
                     failures += "Subtitle ${index + 1} ($error)"
                 }
+                ttsProcessedCount.intValue = done + failures.size
             }
             ttsBusy = false
             ttsAllModeHolder.value = false
@@ -545,6 +550,18 @@ internal fun DubbingScreen(
                                 if (!ttsBusy || message.startsWith("Loading")) screenMessage = message
                             }
                         }
+                        @JavascriptInterface fun onProgress(requestId: String, percent: Int, phase: String) {
+                            val serial = requestId.substringBefore('|').toIntOrNull()
+                            viewContext.mainExecutor.execute {
+                                val pending = ttsPendingHolder.value
+                                if (pending != null && serial == pending.serial) {
+                                    ttsProgress[pending.index] = percent.coerceIn(0, 100)
+                                    if (phase.isNotBlank() && percent < 100) {
+                                        screenMessage = "Subtitle ${pending.index + 1}: $percent% ($phase)"
+                                    }
+                                }
+                            }
+                        }
                         @JavascriptInterface fun onReady(voice: String) {
                             viewContext.mainExecutor.execute { ttsLoadedVoice.value = voice }
                         }
@@ -553,6 +570,7 @@ internal fun DubbingScreen(
                             viewContext.mainExecutor.execute {
                                 val pending = ttsPendingHolder.value
                                 if (pending != null && serial == pending.serial) {
+                                    ttsProgress[pending.index] = 0
                                     pending.deferred.complete(message.ifBlank { "unknown error" })
                                 } else if (pending == null) {
                                     screenMessage = "Offline voice မအောင်မြင်ပါ: $message"
@@ -566,6 +584,7 @@ internal fun DubbingScreen(
                             val target = pending.index
                             val voice = pending.voice
                             val targetDurationMs = pending.targetDurationMs
+                            viewContext.mainExecutor.execute { ttsProgress[target] = 95 }
                             dubbingScope.launch(Dispatchers.IO) {
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
@@ -596,6 +615,7 @@ internal fun DubbingScreen(
                                         publishVoiceTrimStarts()
                                         publishVoiceTrimDurations()
                                         ttsLoadedVoice.value = voice
+                                        ttsProgress[target] = 100
                                         pending.deferred.complete("")
                                     }
                                 }.onFailure { error ->
@@ -841,7 +861,12 @@ internal fun DubbingScreen(
                     Text("All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
                 }
                 if (ttsBusy && ttsAllModeHolder.value) {
-                    Text("${ttsDoneCount.intValue}/${ttsTotalCount.intValue}", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.align(Alignment.CenterVertically))
+                    val currentIndex = ttsTargetHolder.value
+                    val currentPercent = ttsProgress[currentIndex] ?: 0
+                    Column(modifier = Modifier.align(Alignment.CenterVertically), horizontalAlignment = Alignment.End) {
+                        Text("ပြီး ${ttsDoneCount.intValue}/${ttsTotalCount.intValue} • ကျန် ${ (ttsTotalCount.intValue - ttsProcessedCount.intValue).coerceAtLeast(0) }", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        if (currentIndex >= 0) Text("Sub ${currentIndex + 1}: $currentPercent%", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                    }
                     TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(40.dp)) {
                         Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 11.sp)
                     }
@@ -881,6 +906,7 @@ internal fun DubbingScreen(
                 recordedFile = voicePaths[safeIndex]?.let(::File)?.takeIf { it.isFile },
                 playing = safeIndex == playingIndex,
                 generating = ttsBusy && ttsTargetHolder.value == safeIndex,
+                generationProgress = ttsProgress[safeIndex] ?: 0,
                 selectedVoice = voiceSelections[safeIndex] ?: "shoon",
                 voicePackInstalled = installedVoices[voiceSelections[safeIndex] ?: "shoon"] == true,
                 voiceDownloadProgress = downloadingVoices[voiceSelections[safeIndex] ?: "shoon"],
@@ -1810,6 +1836,7 @@ private fun SubtitleVoiceCard(
     recordedFile: File?,
     playing: Boolean,
     generating: Boolean,
+    generationProgress: Int,
     selectedVoice: String,
     voicePackInstalled: Boolean,
     voiceDownloadProgress: Float?,
@@ -1894,7 +1921,7 @@ private fun SubtitleVoiceCard(
             ) {
                 Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generating) "Generating…" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (generating) "Generating $generationProgress%" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (recordedFile != null) {
                 val (remInteraction, remSnappy) = rememberSnappyButton()

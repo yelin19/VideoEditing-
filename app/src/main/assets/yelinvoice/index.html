@@ -13,6 +13,9 @@ let loadedVoice = '';
 let chain = Promise.resolve();
 const enqueue = (job) => { const result = chain.then(job); chain = result.catch(() => {}); return result; };
 const status = (message) => { document.getElementById('status').textContent = message; try { AndroidTts.onStatus(message); } catch (_) {} };
+const progress = (requestId, percent, phase) => {
+  try { AndroidTts.onProgress(String(requestId), Math.max(0, Math.min(100, Math.round(percent))), String(phase || '')); } catch (_) {}
+};
 const bytesToBase64 = (bytes) => {
   let out = '';
   const step = 0x8000;
@@ -82,10 +85,15 @@ window.preloadVoice = (voice = 'shoon') => enqueue(async () => {
 window.generateVoice = (text, voice = 'shoon', speed = 1, requestId = '') => enqueue(async () => {
   try {
     if (!text || !text.trim()) throw Error('Subtitle text is empty');
+    progress(requestId, 5, 'queued');
     const synth = await loadVoice(voice);
+    progress(requestId, 25, 'model ready');
     status('Generating offline voice…');
+    progress(requestId, 35, 'generating');
     const samples = adjustSpeed(await synthesizeRobust(synth, text.trim()), speed);
+    progress(requestId, 78, 'audio generated');
     const wav = encodeWav(samples, synth.sampleRate);
+    progress(requestId, 90, 'encoding');
     AndroidTts.onWav(String(requestId), bytesToBase64(wav), samples.length, synth.sampleRate);
     status(`Offline voice ready (${voice})`);
   } catch (e) {
