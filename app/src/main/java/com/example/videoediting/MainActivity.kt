@@ -145,6 +145,21 @@ Speaker ကို အောက်ပါ ၄ မျိုးထဲမှ တစ�
 [00:00 - 00:01] Child: Ta-da!
 [00:01 - 00:02] Man: Let me go.
 [00:02 - 00:05] Woman: Stay away from me."""
+private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp ပါသော script ကို မြန်မာဘာသာသို့ ဘာသာပြန်ပေးပါ။
+
+အဓိကလိုက်နာရန်—
+1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS - MM:SS] format ကို အတိအကျထိန်းသိမ်းပါ။
+2. Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။
+3. မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
+4. ဘာသာပြန်စာသားကို မူရင်း subtitle အချိန်အတွင်း ပြောလို့ရအောင် တိုတောင်းပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ စကားလုံးအပိုများ မထည့်ပါနှင့်။
+5. Timestamp ထပ်နေသော dialogue များကို မဖျက်ပါနှင့်။ စာကြောင်းအားလုံးကို မူရင်းအစီအစဉ်အတိုင်း ထားပါ။
+6. Subtitle အချိန်ကို ကျော်လွန်စေမည့် ရှည်လျားသော ဘာသာပြန်မရေးပါနှင့်။ လိုအပ်ပါက အဓိပ္ပာယ်မပျောက်အောင် ပိုတိုသော မြန်မာစကားအသုံးအနှုန်းကို ရွေးပါ။
+7. အဆုံးတွင် explanation၊ summary၊ English ပြန်စာ မထည့်ပါနှင့်။ ဘာသာပြန်ထားသော timestamped script ပဲ ထုတ်ပေးပါ။
+
+ထုတ်ပေးရမည့် format—
+[00:00 - 00:01] Child: မြန်မာဘာသာပြန်စာသား
+[00:01 - 00:02] Man: မြန်မာဘာသာပြန်စာသား
+[00:02 - 00:05] Woman: မြန်မာဘာသာပြန်စာသား"""
 private data class BlurRect(val x: Float = .22f, val y: Float = .70f, val w: Float = .56f, val h: Float = .11f)
 private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
 internal enum class SpeakerType(val label: String) {
@@ -506,6 +521,26 @@ private fun EditorScreen() {
                 modifier = Modifier.fillMaxWidth().height(44.dp),
                 shape = RoundedCornerShape(13.dp)
             ) { Text("Copy prompt") }
+            Spacer(Modifier.height(10.dp))
+            Text("မြန်မာဘာသာပြန် prompt", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Timestamp မပြောင်းဘဲ အချိန်အတွင်းဝင်အောင် ဘာသာပြန်ရန်", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            OutlinedTextField(
+                value = SCRIPT_TRANSLATION_PROMPT,
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
+                label = { Text("Myanmar translation prompt") },
+                maxLines = 10
+            )
+            Button(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Myanmar translation prompt", SCRIPT_TRANSLATION_PROMPT))
+                    message = "မြန်မာဘာသာပြန် prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
+                },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(13.dp)
+            ) { Text("Copy Myanmar translation prompt") }
         }
         Spacer(Modifier.height(10.dp))
         SectionTitle("SUBTITLES · PASTE OR IMPORT TEXT")
