@@ -109,6 +109,7 @@ import androidx.compose.runtime.snapshotFlow
 import java.io.File
 import java.io.FileInputStream
 import java.io.FileOutputStream
+import java.security.MessageDigest
 import org.json.JSONObject
 import android.media.MediaCodec
 import android.media.MediaExtractor
@@ -380,7 +381,8 @@ internal fun DubbingScreen(
         val deferred = CompletableDeferred<String>()
         ttsTargetHolder.value = index
         ttsProgress[index] = 1
-        ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, deferred)
+        val fingerprint = voiceGenerationFingerprint(cue, spokenText, voice, speed)
+        ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, fingerprint, deferred)
         val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
             "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
             "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);"
@@ -437,7 +439,15 @@ internal fun DubbingScreen(
             val path = voicePaths[index] ?: return false
             val file = File(path)
             val requestedVoice = requestedVoices[index] ?: "shoon"
-            return file.isFile && file.length() > 0L && file.name.contains("_yelinvoice_${requestedVoice}_")
+            val cue = cues[index]
+            val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
+            val speed = voiceSpeeds[index] ?: 1f
+            val expectedName = yelinvoiceOutputFileName(
+                index,
+                requestedVoice,
+                voiceGenerationFingerprint(cue, spokenText, requestedVoice, speed)
+            )
+            return file.isFile && file.length() > 0L && file.name == expectedName
         }
         val completedIndices = indices.filter { hasCompletedRequestedVoice(it) }
         val pendingIndices = indices.filterNot { hasCompletedRequestedVoice(it) }
@@ -616,7 +626,7 @@ internal fun DubbingScreen(
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
                                     // unique name per generation so the timeline refreshes duration + waveform
-                                    val output = File(directory, "cue_${target}_yelinvoice_${voice}_${System.currentTimeMillis()}.wav")
+                                    val output = File(directory, yelinvoiceOutputFileName(target, voice, pending.fingerprint))
                                     val rawWav = Base64.decode(base64, Base64.DEFAULT)
                                     val fitted = fitWavToSubtitleDuration(
                                         wavBytes = rawWav,
@@ -1620,11 +1630,31 @@ private fun VoiceAlignmentTimeline(
     }
 }
 
+private const val VOICE_GENERATION_FINGERPRINT_VERSION = "v2"
+
+private fun voiceGenerationFingerprint(cue: SubtitleCue, spokenText: String, voice: String, speed: Float): String {
+    val payload = buildString {
+        append(VOICE_GENERATION_FINGERPRINT_VERSION).append('|')
+        append(cue.startMs).append('|').append(cue.endMs).append('|')
+        append(speed.toRawBits()).append('|').append(voice).append('|')
+        append(cue.text.length).append(':').append(cue.text).append('|')
+        append(spokenText.length).append(':').append(spokenText)
+    }
+    return MessageDigest.getInstance("SHA-256")
+        .digest(payload.toByteArray(Charsets.UTF_8))
+        .joinToString("") { byte -> (byte.toInt() and 0xff).toString(16).padStart(2, '0') }
+        .take(24)
+}
+
+private fun yelinvoiceOutputFileName(index: Int, voice: String, fingerprint: String): String =
+    "cue_${index}_yelinvoice_${voice}_${fingerprint}.wav"
+
 private class PendingTts(
     val serial: Int,
     val index: Int,
     val voice: String,
     val targetDurationMs: Long,
+    val fingerprint: String,
     val deferred: CompletableDeferred<String>
 )
 
