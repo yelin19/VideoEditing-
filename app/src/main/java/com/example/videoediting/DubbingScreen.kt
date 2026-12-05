@@ -431,16 +431,31 @@ internal fun DubbingScreen(
         }
         cancelVoiceJob()
         val indices = cues.indices.toList()
+        fun hasCompletedMasterVoice(index: Int): Boolean {
+            val path = voicePaths[index] ?: return false
+            val file = File(path)
+            return file.isFile && file.length() > 0L && file.name.contains("_yelinvoice_${masterVoice}_")
+        }
+        val completedIndices = indices.filter { hasCompletedMasterVoice(it) }
+        val pendingIndices = indices.filterNot { hasCompletedMasterVoice(it) }
+        completedIndices.forEach { ttsProgress[it] = 100 }
+        if (pendingIndices.isEmpty()) {
+            ttsDoneCount.intValue = indices.size
+            ttsProcessedCount.intValue = indices.size
+            ttsTotalCount.intValue = indices.size
+            screenMessage = "Subtitle အားလုံး (${indices.size} ခု) အတွက် ${voiceDisplayName(masterVoice)} voice ပြီးပါပြီ။"
+            return
+        }
         ttsAllModeHolder.value = true
         ttsBusy = true
-        ttsDoneCount.intValue = 0
-        ttsProcessedCount.intValue = 0
+        ttsDoneCount.intValue = completedIndices.size
+        ttsProcessedCount.intValue = completedIndices.size
         ttsTotalCount.intValue = indices.size
-        screenMessage = "${voiceDisplayName(masterVoice)} ဖြင့် Subtitle ${indices.size} ခုအတွက် offline voice ဖန်တီးနေပါသည်…"
+        screenMessage = "${voiceDisplayName(masterVoice)} ဖြင့် Subtitle ${completedIndices.size + 1} မှ ${indices.size} ထိ ဆက်လက်ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
             val failures = ArrayList<String>()
-            var done = 0
-            for (index in indices) {
+            var done = completedIndices.size
+            for (index in pendingIndices) {
                 val error = runVoiceCue(index, forcedVoice = masterVoice)
                 if (error == null) {
                     done++
