@@ -146,7 +146,7 @@ Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသ
 7. Music၊ sound effect၊ background noise ကို dialogue အဖြစ် မရေးပါနှင့်။
 
 အပိုင်း B — မြင်ရသော လှုပ်ရှားမှု/လုပ်ဆောင်ချက် မှတ်တမ်း
-Format— [MM:SS - MM:SS] Action: တကယ်မြင်ရသော လှုပ်ရှားမှု
+Format— [MM:SS.mmm - MM:SS.mmm] Action: တကယ်မြင်ရသော လှုပ်ရှားမှု
 1. လူ၊ တိရစ္ဆာန်၊ ပစ္စည်းတို့၏ မြင်ရသော လှုပ်ရှားမှုကိုသာ ရေးပါ။ စိတ်ခံစားချက် သို့မဟုတ် မမြင်ရသောအကြောင်းကို မခန့်မှန်းပါနှင့်။
 2. လှုပ်ရှားမှုစတင်ချိန်နှင့် ပြီးဆုံးချိန်ကို video frame အရရေးပါ။
 3. တစ်ချိန်တည်း လှုပ်ရှားမှုများရှိလျှင် သီးခြားစာကြောင်းများရေးပါ။
@@ -2011,5 +2011,5 @@ private fun formatSubtitleTime(milliseconds: Long): String {
     val minutes = safe / 60_000L
     val seconds = (safe % 60_000L) / 1_000L
     val millis = safe % 1_000L
-    return "%02d:%02d.%01d".format(minutes, seconds, millis / 100L)
+    return "%02d:%02d.%03d".format(minutes, seconds, millis)
 }
