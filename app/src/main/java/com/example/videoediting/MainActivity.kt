@@ -152,9 +152,9 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 2. Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။
 3. Man, Woman, Child, Elderly dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
 4. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
-5. ဘာသာပြန်စာသားကို မူရင်း subtitle အချိန်အတွင်း ပြောလို့ရအောင် တိုတောင်းပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ စကားလုံးအပိုများ မထည့်ပါနှင့်။
+5. ဘာသာပြန်စာသားကို သဘာဝကျပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ မလိုအပ်သော စကားလုံးအပိုများ မထည့်ပါနှင့်။ သတ်မှတ် subtitle အချိန်ထက် အသံရှည်လာပါက စာသားကို အတင်းမဖြတ်ဘဲ မူရင်း speed အတိုင်း အဆုံးထိဖတ်နိုင်ရမည်။
 6. Timestamp ထပ်နေသော dialogue များကို မဖျက်ပါနှင့်။ စာကြောင်းအားလုံးကို မူရင်းအစီအစဉ်အတိုင်း ထားပါ။
-7. Subtitle အချိန်ကို ကျော်လွန်စေမည့် ရှည်လျားသော ဘာသာပြန်မရေးပါနှင့်။ လိုအပ်ပါက အဓိပ္ပာယ်မပျောက်အောင် ပိုတိုသော မြန်မာစကားအသုံးအနှုန်းကို ရွေးပါ။
+7. Subtitle အချိန်ကျော်လွန်သွားလျှင်လည်း ဘာသာပြန်စာသားကို မဖြတ်ပါနှင့်၊ အသံ speed မမြှင့်ပါနှင့်။ မူရင်းအမြန်နှုန်းအတိုင်း အဆုံးထိဖတ်ပါမည်။
 8. အဆုံးတွင် explanation၊ summary၊ English ပြန်စာ မထည့်ပါနှင့်။ Speaker label များမပြောင်းထားသော timestamped script ပဲ ထုတ်ပေးပါ။
 
 ထုတ်ပေးရမည့် format—
@@ -1662,7 +1662,9 @@ private fun buildRecordedVoiceSequences(
         val recordedDurationMs = mediaDurationMs(context, Uri.fromFile(voiceFile))
         val trimStartMs = (voiceTrimStarts[index] ?: 0L).coerceIn(0L, (recordedDurationMs - 1L).coerceAtLeast(0L))
         val availableMs = if (recordedDurationMs > 0L) (recordedDurationMs - trimStartMs).coerceAtLeast(1L) else slotMs
-        val voiceDurationMs = availableMs.coerceAtMost(slotMs)
+        // Do not force speech into the subtitle interval. Keep its natural
+        // duration; only the video's own end can stop an overflowing clip.
+        val voiceDurationMs = availableMs
         val builder = EditedMediaItemSequence.Builder()
         if (startMs > 0L) {
             val silence = createSilenceWav(context, startMs)

@@ -1779,9 +1779,10 @@ private class PendingTts(
 private data class FittedWav(val bytes: ByteArray, val durationMs: Long)
 
 /**
- * Keep generated speech at its natural speed. If it is longer than the subtitle
- * interval, cut the tail at the interval boundary; never resample/time-compress it.
- * Shorter audio is returned byte-for-byte unchanged and is allowed to end early.
+ * Keep generated speech at its natural speed. Never resample, time-compress,
+ * or trim a long sentence to fit its subtitle interval. Short and long audio
+ * are both returned byte-for-byte unchanged; the timeline lets long speech
+ * continue until it finishes (or until the video itself ends).
  */
 private fun fitWavToSubtitleDuration(
     wavBytes: ByteArray,
@@ -1839,23 +1840,8 @@ private fun fitWavToSubtitleDuration(
     val bytesPerFrame = channels * 2
     val sourceFrames = dataSize / bytesPerFrame
     val sourceDurationMs = sourceFrames.toLong() * 1000L / sampleRate
-    if (sourceFrames <= 1 || sourceDurationMs <= targetDurationMs) {
-        return FittedWav(wavBytes, sourceDurationMs.coerceAtLeast(MIN_CLIP_MS))
-    }
-
-    val targetFrames = (targetDurationMs * sampleRate / 1000L).toInt().coerceAtLeast(1).coerceAtMost(sourceFrames)
-    val newDataSize = targetFrames * bytesPerFrame
-    // Hard-cut the tail instead of resampling: speech tempo and pitch remain natural.
-    val output = wavBytes.copyOf(dataOffset + newDataSize)
-    fun putIntLe(bytes: ByteArray, offset: Int, value: Int) {
-        bytes[offset] = (value and 0xFF).toByte()
-        bytes[offset + 1] = ((value ushr 8) and 0xFF).toByte()
-        bytes[offset + 2] = ((value ushr 16) and 0xFF).toByte()
-        bytes[offset + 3] = ((value ushr 24) and 0xFF).toByte()
-    }
-    putIntLe(output, dataOffset - 4, newDataSize)
-    putIntLe(output, 4, output.size - 8)
-    return FittedWav(output, targetFrames.toLong() * 1000L / sampleRate)
+    // Deliberately do not fit to targetDurationMs: preserve the complete speech.
+    return FittedWav(wavBytes, sourceDurationMs.coerceAtLeast(MIN_CLIP_MS))
 }
 
 private fun formatRulerTime(ms: Long, tenths: Boolean): String {
