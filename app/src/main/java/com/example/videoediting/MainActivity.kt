@@ -554,13 +554,13 @@ private fun EditorScreen() {
         }
         Spacer(Modifier.height(10.dp))
         SectionTitle("SUBTITLES · PASTE OR IMPORT TEXT")
-        Text("Each line: [start - end] Speaker: dialogue. Supports Man, Woman, Child and Elderly labels.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+        Text("Each line: [MM:SS.mmm - MM:SS.mmm] Speaker: dialogue. Milliseconds are supported.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
         OutlinedTextField(
             value = subtitleScript,
             onValueChange = { subtitleScript = it },
             modifier = Modifier.fillMaxWidth().heightIn(min = 170.dp, max = 300.dp),
             label = { Text("Timed subtitle lines") },
-            placeholder = { Text("[00:00 - 00:02.5] Child: Let me go.\n[00:02.5 - 00:05.0] Man: Stay away from her.") },
+            placeholder = { Text("[00:01.250 - 00:02.840] Child: Let me go.\n[00:02.840 - 00:05.125] ကျား: Stay away from her.") },
             minLines = 6,
             maxLines = 14
         )
