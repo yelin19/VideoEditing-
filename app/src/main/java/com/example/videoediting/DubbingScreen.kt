@@ -5,6 +5,7 @@ import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.net.Uri
 import android.util.Base64
+import android.util.Log
 import android.webkit.JavascriptInterface
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.WebView
@@ -592,9 +593,11 @@ internal fun DubbingScreen(
                             viewContext.mainExecutor.execute {
                                 val pending = ttsPendingHolder.value
                                 if (pending != null && serial == pending.serial) {
-                                    ttsProgress[pending.index] = percent.coerceIn(0, 100)
-                                    if (phase.isNotBlank() && percent < 100) {
-                                        screenMessage = "Subtitle ${pending.index + 1}: $percent% ($phase)"
+                                    val safePercent = percent.coerceIn(0, 100)
+                                    ttsProgress[pending.index] = safePercent
+                                    Log.d("YelinvoiceTTS", "subtitle=${pending.index + 1} request=$requestId progress=$safePercent% phase=$phase")
+                                    if (phase.isNotBlank() && safePercent < 100) {
+                                        screenMessage = "Subtitle ${pending.index + 1}: $safePercent% ($phase)"
                                     }
                                 }
                             }
@@ -653,6 +656,7 @@ internal fun DubbingScreen(
                                         publishVoiceTrimDurations()
                                         ttsLoadedVoice.value = voice
                                         ttsProgress[target] = 100
+                                        Log.d("YelinvoiceTTS", "subtitle=${target + 1} request=$requestId progress=100% phase=completed")
                                         pending.deferred.complete("")
                                     }
                                 }.onFailure { error ->
@@ -902,7 +906,16 @@ internal fun DubbingScreen(
                     val currentPercent = ttsProgress[currentIndex] ?: 0
                     Column(modifier = Modifier.align(Alignment.CenterVertically), horizontalAlignment = Alignment.End) {
                         Text("ပြီး ${ttsDoneCount.intValue}/${ttsTotalCount.intValue} • ကျန် ${ (ttsTotalCount.intValue - ttsProcessedCount.intValue).coerceAtLeast(0) }", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                        if (currentIndex >= 0) Text("Sub ${currentIndex + 1}: $currentPercent%", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                        if (currentIndex >= 0) {
+                            Text("Sub ${currentIndex + 1}: $currentPercent%", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                            LinearProgressIndicator(
+                                progress = { currentPercent.coerceIn(0, 100) / 100f },
+                                modifier = Modifier.width(82.dp).height(4.dp).clip(RoundedCornerShape(3.dp)),
+                                color = Cyan,
+                                trackColor = Color(0xFF41485B)
+                            )
+                            Text("Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
+                        }
                     }
                     TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(40.dp)) {
                         Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 11.sp)
@@ -2033,6 +2046,15 @@ private fun SubtitleVoiceCard(
                 val (remInteraction, remSnappy) = rememberSnappyButton()
                 TextButton(onClick = { onRemove(index) }, interactionSource = remInteraction, modifier = remSnappy.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 10.sp) }
             }
+        }
+        if (generating) {
+            LinearProgressIndicator(
+                progress = { generationProgress.coerceIn(0, 100) / 100f },
+                modifier = Modifier.fillMaxWidth().height(4.dp).clip(RoundedCornerShape(3.dp)),
+                color = Cyan,
+                trackColor = Color(0xFF41485B)
+            )
+            Text("Progress test: $generationProgress% • Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
         }
     }
 }
