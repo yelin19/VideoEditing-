@@ -422,28 +422,31 @@ internal fun DubbingScreen(
 
     fun generateAllOfflineVoices() {
         if (cues.isEmpty()) return
-        val masterVoice = allGenerateVoice.value
-        val missing = listOf(masterVoice).filter { installedVoices[it] != true }
+        val indices = cues.indices.toList()
+        val requestedVoices = indices.associateWith { voiceSelections[it] ?: "shoon" }
+        val selectedVoiceIds = requestedVoices.values.distinct()
+        val mixedVoices = selectedVoiceIds.size > 1
+        val missing = selectedVoiceIds.filter { installedVoices[it] != true }
         if (missing.isNotEmpty()) {
             missing.forEach { downloadVoicePack(it) }
-            screenMessage = "${voiceDisplayName(masterVoice)} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
+            screenMessage = "လိုအပ်တဲ့ ${missing.joinToString(", ") { voiceDisplayName(it) }} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
             return
         }
         cancelVoiceJob()
-        val indices = cues.indices.toList()
-        fun hasCompletedMasterVoice(index: Int): Boolean {
+        fun hasCompletedRequestedVoice(index: Int): Boolean {
             val path = voicePaths[index] ?: return false
             val file = File(path)
-            return file.isFile && file.length() > 0L && file.name.contains("_yelinvoice_${masterVoice}_")
+            val requestedVoice = requestedVoices[index] ?: "shoon"
+            return file.isFile && file.length() > 0L && file.name.contains("_yelinvoice_${requestedVoice}_")
         }
-        val completedIndices = indices.filter { hasCompletedMasterVoice(it) }
-        val pendingIndices = indices.filterNot { hasCompletedMasterVoice(it) }
+        val completedIndices = indices.filter { hasCompletedRequestedVoice(it) }
+        val pendingIndices = indices.filterNot { hasCompletedRequestedVoice(it) }
         completedIndices.forEach { ttsProgress[it] = 100 }
         if (pendingIndices.isEmpty()) {
             ttsDoneCount.intValue = indices.size
             ttsProcessedCount.intValue = indices.size
             ttsTotalCount.intValue = indices.size
-            screenMessage = "Subtitle အားလုံး (${indices.size} ခု) အတွက် ${voiceDisplayName(masterVoice)} voice ပြီးပါပြီ။"
+            screenMessage = "Subtitle အားလုံး (${indices.size} ခု) အတွက် voice ပြီးပါပြီ။"
             return
         }
         ttsAllModeHolder.value = true
@@ -451,12 +454,13 @@ internal fun DubbingScreen(
         ttsDoneCount.intValue = completedIndices.size
         ttsProcessedCount.intValue = completedIndices.size
         ttsTotalCount.intValue = indices.size
-        screenMessage = "${voiceDisplayName(masterVoice)} ဖြင့် Subtitle ${completedIndices.size + 1} မှ ${indices.size} ထိ ဆက်လက်ဖန်တီးနေပါသည်…"
+        val modeLabel = if (mixedVoices) "Subtitle တစ်ခုချင်းရွေးထားသော voice အလိုက်" else "${voiceDisplayName(selectedVoiceIds.first())} voice ဖြင့်"
+        screenMessage = "$modeLabel Subtitle ${completedIndices.size + 1} မှ ${indices.size} ထိ ဆက်လက်ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
             val failures = ArrayList<String>()
             var done = completedIndices.size
             for (index in pendingIndices) {
-                val error = runVoiceCue(index, forcedVoice = masterVoice)
+                val error = runVoiceCue(index, forcedVoice = requestedVoices[index] ?: "shoon")
                 if (error == null) {
                     done++
                     ttsDoneCount.intValue = done
