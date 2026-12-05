@@ -150,18 +150,18 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 အဓိကလိုက်နာရန်—
 1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS - MM:SS] format ကို အတိအကျထိန်းသိမ်းပါ။
 2. Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။
-3. Man နှင့် Woman dialogue များကိုသာ မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
-4. Child နှင့် Elderly dialogue များကို မူရင်း English အတိုင်း ထားပါ။ Child/Elderly စာကြောင်းများကို မဘာသာပြန်ပါနှင့်။
-5. Man/Woman ဘာသာပြန်စာသားကို မူရင်း subtitle အချိန်အတွင်း ပြောလို့ရအောင် တိုတောင်းပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ စကားလုံးအပိုများ မထည့်ပါနှင့်။
+3. Man, Woman, Child, Elderly dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
+4. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
+5. ဘာသာပြန်စာသားကို မူရင်း subtitle အချိန်အတွင်း ပြောလို့ရအောင် တိုတောင်းပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ စကားလုံးအပိုများ မထည့်ပါနှင့်။
 6. Timestamp ထပ်နေသော dialogue များကို မဖျက်ပါနှင့်။ စာကြောင်းအားလုံးကို မူရင်းအစီအစဉ်အတိုင်း ထားပါ။
-7. Subtitle အချိန်ကို ကျော်လွန်စေမည့် ရှည်လျားသော ဘာသာပြန်မရေးပါနှင့်။ လိုအပ်ပါက Man/Woman အတွက် အဓိပ္ပာယ်မပျောက်အောင် ပိုတိုသော မြန်မာစကားအသုံးအနှုန်းကို ရွေးပါ။
-8. အဆုံးတွင် explanation၊ summary၊ English ပြန်စာ မထည့်ပါနှင့်။ Timestamped script ပဲ ထုတ်ပေးပါ။
+7. Subtitle အချိန်ကို ကျော်လွန်စေမည့် ရှည်လျားသော ဘာသာပြန်မရေးပါနှင့်။ လိုအပ်ပါက အဓိပ္ပာယ်မပျောက်အောင် ပိုတိုသော မြန်မာစကားအသုံးအနှုန်းကို ရွေးပါ။
+8. အဆုံးတွင် explanation၊ summary၊ English ပြန်စာ မထည့်ပါနှင့်။ Speaker label များမပြောင်းထားသော timestamped script ပဲ ထုတ်ပေးပါ။
 
 ထုတ်ပေးရမည့် format—
-[00:00 - 00:01] Child: Original English dialogue remains unchanged
+[00:00 - 00:01] Child: မြန်မာဘာသာပြန်စာသား
 [00:01 - 00:02] Man: မြန်မာဘာသာပြန်စာသား
 [00:02 - 00:05] Woman: မြန်မာဘာသာပြန်စာသား
-[00:05 - 00:07] Elderly: Original English dialogue remains unchanged"""
+[00:05 - 00:07] Elderly: မြန်မာဘာသာပြန်စာသား"""
 private data class BlurRect(val x: Float = .22f, val y: Float = .70f, val w: Float = .56f, val h: Float = .11f)
 private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
 internal enum class SpeakerType(val label: String) {
