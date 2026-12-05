@@ -1878,7 +1878,15 @@ private fun parseSubtitleScript(raw: String): List<SubtitleCue> {
 private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
     val match = Regex("^\\s*([^:]{1,24})\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).matchEntire(raw)
         ?: return SpeakerType.UNKNOWN to raw.trim()
-    val normalized = match.groupValues[1].trim().lowercase()
+    val originalLabel = match.groupValues[1].trim()
+    val burmeseSpeaker = when (originalLabel) {
+        "ကလေးမ" -> SpeakerType.CHILD
+        "ယောက်ကျားလေး", "ကျား" -> SpeakerType.MAN
+        "မ" -> SpeakerType.WOMAN
+        else -> null
+    }
+    if (burmeseSpeaker != null) return burmeseSpeaker to match.groupValues[2].trim()
+    val normalized = originalLabel.lowercase()
         .replace(Regex("[^a-z\\u00C0-\\uFFFF]"), "")
     val speaker = when (normalized) {
         "man", "male", "boy", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
