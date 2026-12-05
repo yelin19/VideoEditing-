@@ -3,6 +3,8 @@
 package com.example.videoediting
 
 import android.content.ContentValues
+import android.content.ClipData
+import android.content.ClipboardManager
 import androidx.media3.exoplayer.SeekParameters
 import android.content.Context
 import android.graphics.Bitmap
@@ -122,6 +124,27 @@ private const val OUTPUT_WIDTH = 720
 private const val OUTPUT_HEIGHT = 1280
 private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
+private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ထဲက စကားပြောတွေကို မူရင်းဘာသာစကားအတိုင်းပဲ transcription ပြုလုပ်ပေးပါ။ ဘာသာမပြန်ပါနှင့်။
+
+APK ထဲသို့ တိုက်ရိုက်ထည့်သုံးနိုင်ရန် အောက်ပါ format အတိုင်းရေးပါ—
+
+[MM:SS - MM:SS] Speaker: Original dialogue
+
+Speaker ကို အောက်ပါ ၄ မျိုးထဲမှ တစ်မျိုးအဖြစ် သတ်မှတ်ပါ— Man, Woman, Child, Elderly
+
+လိုအပ်ချက်များ—
+1. မူရင်းဘာသာစကားကို မပြောင်းပါနှင့်။
+2. Dialogue တစ်ကြောင်းချင်းစီကို timestamp အတိအကျဖြင့်ရေးပြီး Speaker label ကို မဖြစ်မနေထည့်ပါ။
+3. အသံတစ်ချိန်တည်း ထပ်ကြားရင် စာကြောင်းနှစ်ကြောင်းအဖြစ် သီးခြားရေးပါ။ Timestamp ထပ်နေလည်း ရပါတယ်။
+4. Narrator ရှိပါက Man, Woman သို့မဟုတ် Elderly ထဲမှ သင့်တော်ရာကို ရွေးပါ။ Narrator label မသုံးပါနှင့်။
+5. Music၊ sound effect၊ background noise များကို မရေးပါနှင့်။
+6. အသံမရှင်းလျှင် context နှင့် အသံအရ အနီးစပ်ဆုံး speaker category ကို ရွေးပါ။
+7. အဆုံးတွင် explanation၊ translation၊ summary မထည့်ပါနှင့်။ Timestamped script ပဲ ထုတ်ပေးပါ။
+
+ဥပမာ—
+[00:00 - 00:01] Child: Ta-da!
+[00:01 - 00:02] Man: Let me go.
+[00:02 - 00:05] Woman: Stay away from me."""
 private data class BlurRect(val x: Float = .22f, val y: Float = .70f, val w: Float = .56f, val h: Float = .11f)
 private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
 internal enum class SpeakerType(val label: String) {
@@ -461,6 +484,28 @@ private fun EditorScreen() {
             Spacer(Modifier.height(5.dp))
             Text("Saved separately on this device · automatically used in previews and every export.", color = Color(0xFF858BA0), fontSize = 11.sp)
             if (scrollingCaption.isNotBlank()) TextButton(onClick = { scrollingCaption = ""; prefs.edit().putString("scrolling_caption", "").apply() }, modifier = Modifier.align(Alignment.End)) { Text("Clear saved text", color = Color(0xFFCF9DA6)) }
+        }
+        Spacer(Modifier.height(10.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
+            SectionTitle("VIDEO → SCRIPT AI PROMPT")
+            Text("Video တင်ပြီး AI ဆီ script တောင်းတဲ့အခါ ဒီ prompt ကို copy လုပ်သုံးပါ။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            OutlinedTextField(
+                value = SCRIPT_TRANSCRIPTION_PROMPT,
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
+                label = { Text("Script transcription prompt") },
+                maxLines = 10
+            )
+            Button(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Video script prompt", SCRIPT_TRANSCRIPTION_PROMPT))
+                    message = "AI script prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
+                },
+                modifier = Modifier.fillMaxWidth().height(44.dp),
+                shape = RoundedCornerShape(13.dp)
+            ) { Text("Copy prompt") }
         }
         Spacer(Modifier.height(10.dp))
         SectionTitle("SUBTITLES · PASTE OR IMPORT TEXT")
