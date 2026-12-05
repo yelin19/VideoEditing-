@@ -3,7 +3,7 @@
 <body style="background:#10131c;color:#fff;font-family:sans-serif"><div id="status">Preparing offline voice…</div>
 <script type="module">
 import * as ort from './vendor/ort.wasm.bundle.min.mjs';
-import { SagaSynthesizer, encodeWav } from './sagapyaw.mjs';
+import { SagaSynthesizer, encodeWav, textToPhonemes } from './sagapyaw.mjs';
 
 ort.env.wasm.wasmPaths = new URL('./vendor/', document.baseURI).href;
 // WebView is normally not cross-origin isolated, so keep a safe single-thread fallback.
@@ -14,6 +14,7 @@ const wasmThreads = wasmIsolated ? Math.min(4, Math.max(2, Math.ceil((navigator.
 ort.env.wasm.numThreads = wasmThreads;
 let synthesizer = null;
 let loadedVoice = '';
+const metadataCache = new Map();
 // Every job (preload / generate) runs one after another so two voices are never loaded at once.
 let chain = Promise.resolve();
 const enqueue = (job) => { const result = chain.then(job); chain = result.catch(() => {}); return result; };
@@ -64,6 +65,33 @@ async function loadVoice(voice) {
   status(`Offline voice ready (${voice})`);
   return synthesizer;
 }
+async function prepareNativeInputs(text, voice, requestId) {
+  const metadata = metadataCache.get(voice) || await fetch(`./models/${voice}/voice.json`).then(r => {
+    if (!r.ok) throw Error(`${voice} voice metadata missing`);
+    return r.json();
+  });
+  metadataCache.set(voice, metadata);
+  const { phon } = textToPhonemes(text.trim());
+  const tokens = [];
+  for (const ch of phon) {
+    const id = metadata.vocab[ch];
+    if (id !== undefined) tokens.push(id);
+  }
+  if (!tokens.length) throw Error('no phoneme tokens');
+  if (tokens.length > 508) throw Error('phoneme context limit exceeded');
+  const styleIndex = metadata.centers.reduce((best, center, index) =>
+    Math.abs(center - tokens.length) < Math.abs(metadata.centers[best] - tokens.length) ? index : best, 0);
+  AndroidTts.onPrepared(String(requestId), JSON.stringify({ tokens, style: metadata.styles[styleIndex] }));
+}
+window.prepareNativeInputs = (text, voice = 'shoon', requestId = '') => enqueue(async () => {
+  try {
+    progress(requestId, 1, 'queued');
+    await prepareNativeInputs(text, voice, requestId);
+  } catch (e) {
+    try { AndroidTts.onError(String(requestId), String(e && e.message ? e.message : e)); } catch (_) {}
+  }
+  return String(requestId);
+});
 // Long subtitles can overflow the model's phoneme limit with the default 200-character chunks,
 // so retry with smaller chunks instead of failing the whole subtitle.
 async function synthesizeRobust(synth, text) {

@@ -228,6 +228,8 @@ internal fun DubbingScreen(
     val ttsProcessedCount = remember { mutableIntStateOf(0) }
     val ttsProgress = remember { mutableStateMapOf<Int, Int>() }
     val ttsPhase = remember { mutableStateMapOf<Int, String>() }
+    val nativeEngineHolder = remember { mutableStateOf<NativeYelinvoiceEngine?>(null) }
+    val nativeEngineVoice = remember { mutableStateOf("") }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
@@ -385,7 +387,70 @@ internal fun DubbingScreen(
         ttsProgress[index] = 1
         ttsPhase[index] = "Queued"
         val fingerprint = voiceGenerationFingerprint(cue, spokenText, voice, speed)
-        ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, fingerprint, deferred)
+        ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, fingerprint, deferred, CompletableDeferred())
+        val preparedJson = withTimeoutOrNull(30_000L) {
+            webView.evaluateJavascript(
+                "(function run(n){ if (window.prepareNativeInputs) { window.prepareNativeInputs(" +
+                    "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, ${JSONObject.quote(\"$serial|$index\")}); } " +
+                    "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);",
+                null
+            )
+            ttsPendingHolder.value?.prepared?.await()
+        }
+        if (!preparedJson.isNullOrBlank()) {
+            val rawOutput = File(context.cacheDir, "native-yelinvoice-$serial.wav")
+            try {
+                val payload = JSONObject(preparedJson)
+                val tokenJson = payload.getJSONArray("tokens")
+                val tokens = LongArray(tokenJson.length()) { tokenJson.getLong(it) }
+                val styleJson = payload.getJSONArray("style")
+                val style = FloatArray(styleJson.length()) { styleJson.getDouble(it).toFloat() }
+                if (nativeEngineVoice.value != voice) {
+                    nativeEngineHolder.value?.close()
+                    nativeEngineHolder.value = withContext(Dispatchers.IO) {
+                        NativeYelinvoiceEngine(yelinvoicePackDirectory(context, voice))
+                    }
+                    nativeEngineVoice.value = voice
+                }
+                ttsProgress[index] = 35
+                ttsPhase[index] = "Native generating"
+                withContext(Dispatchers.IO) {
+                    nativeEngineHolder.value?.synthesize(tokens, style, rawOutput, speed)
+                }
+                ttsProgress[index] = 78
+                ttsPhase[index] = "Audio generated"
+                val fitted = withContext(Dispatchers.IO) {
+                    fitWavToSubtitleDuration(rawOutput.readBytes(), targetDurationMs, 0, 24_000)
+                }
+                ttsProgress[index] = 95
+                ttsPhase[index] = "Saving"
+                val output = File(context.filesDir, "subtitle-voices/${yelinvoiceOutputFileName(index, voice, fingerprint)}")
+                withContext(Dispatchers.IO) {
+                    output.parentFile?.mkdirs()
+                    output.writeBytes(fitted.bytes)
+                }
+                if (ttsPendingHolder.value?.serial == serial) {
+                    voicePaths[index]?.let { old -> if (old != output.absolutePath) File(old).delete() }
+                    voicePaths[index] = output.absolutePath
+                    voiceOffsets[index] = 0L
+                    voiceTrimStarts[index] = 0L
+                    voiceTrimDurations[index] = fitted.durationMs.coerceAtLeast(MIN_CLIP_MS)
+                    publishVoicePaths()
+                    publishVoiceOffsets()
+                    publishVoiceTrimStarts()
+                    publishVoiceTrimDurations()
+                    ttsProgress[index] = 100
+                    ttsPhase[index] = "Completed"
+                    Log.d("YelinvoiceTTS", "subtitle=${index + 1} request=$serial|$index progress=100% phase=Completed engine=native")
+                    deferred.complete("")
+                }
+                return deferred.await().ifEmpty { null }
+            } catch (error: Throwable) {
+                Log.e("YelinvoiceTTS", "Native generation failed for subtitle ${index + 1}; falling back to WebView", error)
+            } finally {
+                rawOutput.delete()
+            }
+        }
         val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
             "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
             "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);"
@@ -496,24 +561,6 @@ internal fun DubbingScreen(
         screenMessage = "All Generate voice ကို ရပ်ထားပါပြီ။ ပြီးသွားတဲ့ subtitle တွေက ကျန်ပါမယ်။"
     }
 
-    // Warm up the selected voice in the background so the first Generate does not wait for the model.
-    val preloadVoiceId = voiceSelections[selectedIndex] ?: "shoon"
-    val preloadInstalled = installedVoices[preloadVoiceId] == true
-    LaunchedEffect(preloadVoiceId, preloadInstalled, webViewGeneration, ttsBusy) {
-        if (!preloadInstalled || ttsBusy || ttsLoadedVoice.value == preloadVoiceId) return@LaunchedEffect
-        var webView = ttsWebViewHolder.value
-        var waited = 0
-        while (webView == null && waited < 30_000) {
-            delay(200)
-            waited += 200
-            webView = ttsWebViewHolder.value
-        }
-        webView?.evaluateJavascript(
-            "(function run(n){ if (window.preloadVoice) { window.preloadVoice(${JSONObject.quote(preloadVoiceId)}); } " +
-                "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);", null
-        )
-    }
-
     LaunchedEffect(activeIndex, cues.size) {
         if (cues.isNotEmpty() && activeIndex in cues.indices) selectedIndex = activeIndex
     }
@@ -534,6 +581,8 @@ internal fun DubbingScreen(
             latestActivePlayer.value?.release()
             ttsWebViewHolder.value?.stopLoading()
             ttsWebViewHolder.value?.destroy()
+            nativeEngineHolder.value?.close()
+            nativeEngineHolder.value = null
         }
     }
 
@@ -622,6 +671,13 @@ internal fun DubbingScreen(
                         }
                         @JavascriptInterface fun onReady(voice: String) {
                             viewContext.mainExecutor.execute { ttsLoadedVoice.value = voice }
+                        }
+                        @JavascriptInterface fun onPrepared(requestId: String, payload: String) {
+                            val serial = requestId.substringBefore('|').toIntOrNull()
+                            viewContext.mainExecutor.execute {
+                                val pending = ttsPendingHolder.value
+                                if (pending != null && serial == pending.serial) pending.prepared.complete(payload)
+                            }
                         }
                         @JavascriptInterface fun onError(requestId: String, message: String) {
                             val serial = requestId.substringBefore('|').toIntOrNull()
@@ -1694,7 +1750,8 @@ private class PendingTts(
     val voice: String,
     val targetDurationMs: Long,
     val fingerprint: String,
-    val deferred: CompletableDeferred<String>
+    val deferred: CompletableDeferred<String>,
+    val prepared: CompletableDeferred<String>
 )
 
 private data class FittedWav(val bytes: ByteArray, val durationMs: Long)
