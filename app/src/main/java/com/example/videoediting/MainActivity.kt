@@ -623,8 +623,10 @@ private fun EditorScreen() {
                                 val shouldLoopAudio = videoDurationMs > 0L && audioDurationMs in 1 until videoDurationMs
                                 audioSequences += EditedMediaItemSequence.Builder(audioEdited).setIsLooping(shouldLoopAudio).build()
                             }
-                            buildRecordedVoiceSequence(context, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, videoDurationMs)
-                                ?.let { audioSequences += it }
+                            audioSequences += buildRecordedVoiceSequences(
+                                context, subtitleCues, voiceTracks, voiceOffsets,
+                                voiceTrimDurations, voiceTrimStarts, videoDurationMs
+                            )
                             if (audioSequences.isEmpty()) Composition.Builder(videoSequence).build()
                             else Composition.Builder(videoSequence, *audioSequences.toTypedArray()).build()
                         }
@@ -929,14 +931,14 @@ internal fun VideoPreview(
     DisposableEffect(audioPlayer) { onDispose { audioPlayer?.release() } }
     val lastSeekAt = remember(player) { LongArray(1) }
     val lastHandledRestartKey = remember(player) { mutableIntStateOf(restartToZeroKey) }
-    val syncedVoicePlayer = remember(player) { mutableStateOf<MediaPlayer?>(null) }
-    val syncedVoiceIndex = remember(player) { mutableIntStateOf(-1) }
+    val syncedVoicePlayers = remember(player) { mutableStateMapOf<Int, MediaPlayer>() }
     DisposableEffect(player) {
         onDispose {
-            syncedVoicePlayer.value?.runCatching { stop() }
-            syncedVoicePlayer.value?.release()
-            syncedVoicePlayer.value = null
-            syncedVoiceIndex.intValue = -1
+            syncedVoicePlayers.values.toList().forEach { voicePlayer ->
+                voicePlayer.runCatching { stop() }
+                voicePlayer.release()
+            }
+            syncedVoicePlayers.clear()
         }
     }
     SideEffect {
@@ -944,17 +946,19 @@ internal fun VideoPreview(
         audioPlayer?.volume = if (replacementAudioEnabled) replacementAudioVolume.coerceIn(0f, 1f) else 0f
     }
     LaunchedEffect(player, audioPlayer, replacementAudioEnabled, restartToZeroKey, subtitleCues, recordedVoiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts) {
-        fun releaseSyncedVoice() {
-            syncedVoicePlayer.value?.runCatching { stop() }
-            syncedVoicePlayer.value?.release()
-            syncedVoicePlayer.value = null
-            syncedVoiceIndex.intValue = -1
+        fun releaseSyncedVoices(keep: Set<Int> = emptySet()) {
+            syncedVoicePlayers.keys.toList().filterNot { it in keep }.forEach { index ->
+                syncedVoicePlayers.remove(index)?.let { voicePlayer ->
+                    voicePlayer.runCatching { stop() }
+                    voicePlayer.release()
+                }
+            }
         }
         if (lastHandledRestartKey.intValue != restartToZeroKey) {
             lastHandledRestartKey.intValue = restartToZeroKey
             player.pause()
             audioPlayer?.pause()
-            releaseSyncedVoice()
+            releaseSyncedVoices()
             for (attempt in 0 until 40) {
                 if (player.playbackState == Player.STATE_READY || player.playbackState == Player.STATE_ENDED) break
                 delay(50)
@@ -986,41 +990,33 @@ internal fun VideoPreview(
                     addedPlayer.pause()
                 }
             }
-            val activeVoice = if (player.isPlaying) {
-                subtitleCues.withIndex().firstOrNull { (index, cue) ->
+            val activeVoices = if (player.isPlaying) {
+                subtitleCues.withIndex().filter { (index, cue) ->
                     val voiceStart = cue.startMs + (voiceOffsets[index] ?: 0L)
                     val voiceDuration = voiceTrimDurations[index] ?: (cue.endMs - cue.startMs)
                     player.currentPosition >= voiceStart && player.currentPosition < voiceStart + voiceDuration &&
                         recordedVoiceTracks[index]?.let { File(it).isFile } == true
-                }
-            } else null
-            if (activeVoice == null) {
-                releaseSyncedVoice()
-            } else {
-                val (voiceIndex, cue) = activeVoice
-                val voiceFile = File(requireNotNull(recordedVoiceTracks[voiceIndex]))
-                if (syncedVoiceIndex.intValue != voiceIndex) {
-                    releaseSyncedVoice()
-                    runCatching {
-                        MediaPlayer().apply {
-                            setDataSource(voiceFile.absolutePath)
-                            prepare()
-                        }
-                    }.onSuccess {
-                        syncedVoicePlayer.value = it
-                        syncedVoiceIndex.intValue = voiceIndex
-                    }.onFailure { releaseSyncedVoice() }
-                }
-                val voicePlayer = syncedVoicePlayer.value
+                }.toList()
+            } else emptyList()
+            val activeIndexes = activeVoices.map { it.index }.toSet()
+            releaseSyncedVoices(activeIndexes)
+            for ((voiceIndex, cue) in activeVoices) {
+                val voicePlayer = syncedVoicePlayers[voiceIndex] ?: runCatching {
+                    MediaPlayer().apply {
+                        setDataSource(requireNotNull(recordedVoiceTracks[voiceIndex]))
+                        prepare()
+                    }
+                }.getOrNull()?.also { syncedVoicePlayers[voiceIndex] = it }
                 if (voicePlayer != null) {
                     val relativePosition = (player.currentPosition - cue.startMs - (voiceOffsets[voiceIndex] ?: 0L) + (voiceTrimStarts[voiceIndex] ?: 0L)).coerceAtLeast(0L).toInt()
                     val voiceDuration = voicePlayer.duration
                     if (voiceDuration > 0 && relativePosition >= voiceDuration) {
-                        releaseSyncedVoice()
-                    } else {
+                        syncedVoicePlayers.remove(voiceIndex)
+                        voicePlayer.runCatching { stop() }
+                        voicePlayer.release()
+                    } else if (voiceDuration > 0) {
                         if (abs(voicePlayer.currentPosition - relativePosition) > 350) voicePlayer.seekTo(relativePosition)
-                        if (player.isPlaying && !voicePlayer.isPlaying) voicePlayer.start()
-                        if (!player.isPlaying && voicePlayer.isPlaying) voicePlayer.pause()
+                        if (!voicePlayer.isPlaying) voicePlayer.start()
                     }
                 }
             }
@@ -1539,7 +1535,7 @@ private fun voiceSpeedsToJson(speeds: Map<Int, Float>): String = JSONObject().ap
     speeds.forEach { (index, speed) -> put(index.toString(), speed.coerceIn(0.75f, 1.5f).toDouble()) }
 }.toString()
 
-private fun buildRecordedVoiceSequence(
+private fun buildRecordedVoiceSequences(
     context: Context,
     cues: List<SubtitleCue>,
     voiceTracks: Map<Int, String>,
@@ -1547,46 +1543,40 @@ private fun buildRecordedVoiceSequence(
     voiceTrimDurations: Map<Int, Long>,
     voiceTrimStarts: Map<Int, Long>,
     videoDurationMs: Long
-): EditedMediaItemSequence? {
+): List<EditedMediaItemSequence> {
     val validTracks = voiceTracks.filter { (index, path) -> index in cues.indices && File(path).isFile && File(path).length() > 0L }
-    if (validTracks.isEmpty()) return null
+    if (validTracks.isEmpty()) return emptyList()
     val totalDurationMs = (if (videoDurationMs > 0L) videoDurationMs else cues.maxOfOrNull { it.endMs } ?: 0L).coerceAtLeast(1L)
-    val builder = EditedMediaItemSequence.Builder()
-    var cursorMs = 0L
-
-    fun addSilence(durationMs: Long) {
-        if (durationMs <= 0L) return
-        val silence = createSilenceWav(context, durationMs)
-        builder.addItem(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).setRemoveVideo(true).build())
-    }
-
-    cues.forEachIndexed { index, cue ->
+    return validTracks.mapNotNull { (index, trackPath) ->
+        val cue = cues[index]
         val timingOffset = voiceOffsets[index] ?: 0L
         val startMs = (cue.startMs + timingOffset).coerceIn(0L, totalDurationMs)
         val defaultDuration = (cue.endMs - cue.startMs).coerceAtLeast(1L)
         val voiceDuration = (voiceTrimDurations[index] ?: defaultDuration).coerceAtLeast(1L)
         val endMs = (startMs + voiceDuration).coerceIn(startMs, totalDurationMs)
-        addSilence(startMs - cursorMs)
         val slotMs = endMs - startMs
-        val trackPath = validTracks[index]
-        if (trackPath != null && slotMs > 0L) {
-            val voiceFile = File(trackPath)
-            val recordedDurationMs = mediaDurationMs(context, Uri.fromFile(voiceFile))
-            val trimStartMs = (voiceTrimStarts[index] ?: 0L).coerceIn(0L, (recordedDurationMs - 1L).coerceAtLeast(0L))
-            val availableMs = if (recordedDurationMs > 0L) (recordedDurationMs - trimStartMs).coerceAtLeast(1L) else slotMs
-            val voiceDurationMs = availableMs.coerceAtMost(slotMs)
-            val voiceItem = MediaItem.Builder().setUri(Uri.fromFile(voiceFile)).setClippingConfiguration(
-                MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimStartMs + voiceDurationMs).build()
-            ).build()
-            builder.addItem(EditedMediaItem.Builder(voiceItem).setRemoveVideo(true).build())
-            addSilence(slotMs - voiceDurationMs)
-        } else {
-            addSilence(slotMs)
+        if (slotMs <= 0L) return@mapNotNull null
+        val voiceFile = File(trackPath)
+        val recordedDurationMs = mediaDurationMs(context, Uri.fromFile(voiceFile))
+        val trimStartMs = (voiceTrimStarts[index] ?: 0L).coerceIn(0L, (recordedDurationMs - 1L).coerceAtLeast(0L))
+        val availableMs = if (recordedDurationMs > 0L) (recordedDurationMs - trimStartMs).coerceAtLeast(1L) else slotMs
+        val voiceDurationMs = availableMs.coerceAtMost(slotMs)
+        val builder = EditedMediaItemSequence.Builder()
+        if (startMs > 0L) {
+            val silence = createSilenceWav(context, startMs)
+            builder.addItem(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).setRemoveVideo(true).build())
         }
-        cursorMs = endMs
+        val voiceItem = MediaItem.Builder().setUri(Uri.fromFile(voiceFile)).setClippingConfiguration(
+            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimStartMs + voiceDurationMs).build()
+        ).build()
+        builder.addItem(EditedMediaItem.Builder(voiceItem).setRemoveVideo(true).build())
+        val tailMs = (totalDurationMs - startMs - voiceDurationMs).coerceAtLeast(0L)
+        if (tailMs > 0L) {
+            val silence = createSilenceWav(context, tailMs)
+            builder.addItem(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).setRemoveVideo(true).build())
+        }
+        builder.build()
     }
-    addSilence(totalDurationMs - cursorMs)
-    return builder.build()
 }
 
 private fun createSilenceWav(context: Context, durationMs: Long): File {
