@@ -227,6 +227,7 @@ internal fun DubbingScreen(
     val ttsTotalCount = remember { mutableIntStateOf(0) }
     val ttsProcessedCount = remember { mutableIntStateOf(0) }
     val ttsProgress = remember { mutableStateMapOf<Int, Int>() }
+    val ttsPhase = remember { mutableStateMapOf<Int, String>() }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
@@ -382,6 +383,7 @@ internal fun DubbingScreen(
         val deferred = CompletableDeferred<String>()
         ttsTargetHolder.value = index
         ttsProgress[index] = 1
+        ttsPhase[index] = "Queued"
         val fingerprint = voiceGenerationFingerprint(cue, spokenText, voice, speed)
         ttsPendingHolder.value = PendingTts(serial, index, voice, targetDurationMs, fingerprint, deferred)
         val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
@@ -594,10 +596,16 @@ internal fun DubbingScreen(
                                 val pending = ttsPendingHolder.value
                                 if (pending != null && serial == pending.serial) {
                                     val safePercent = percent.coerceIn(0, 100)
+                                    val displayPhase = when (safePercent) {
+                                        78 -> "Audio generated"
+                                        90 -> "Encoding"
+                                        else -> phase.replaceFirstChar { it.uppercase() }
+                                    }
                                     ttsProgress[pending.index] = safePercent
-                                    Log.d("YelinvoiceTTS", "subtitle=${pending.index + 1} request=$requestId progress=$safePercent% phase=$phase")
+                                    ttsPhase[pending.index] = displayPhase
+                                    Log.d("YelinvoiceTTS", "subtitle=${pending.index + 1} request=$requestId progress=$safePercent% phase=$displayPhase")
                                     if (phase.isNotBlank() && safePercent < 100) {
-                                        screenMessage = "Subtitle ${pending.index + 1}: $safePercent% ($phase)"
+                                        screenMessage = "Subtitle ${pending.index + 1}: $safePercent% ($displayPhase)"
                                     }
                                 }
                             }
@@ -611,6 +619,7 @@ internal fun DubbingScreen(
                                 val pending = ttsPendingHolder.value
                                 if (pending != null && serial == pending.serial) {
                                     ttsProgress[pending.index] = 0
+                                    ttsPhase[pending.index] = "Error"
                                     pending.deferred.complete(message.ifBlank { "unknown error" })
                                 } else if (pending == null) {
                                     screenMessage = "Offline voice မအောင်မြင်ပါ: $message"
@@ -624,7 +633,11 @@ internal fun DubbingScreen(
                             val target = pending.index
                             val voice = pending.voice
                             val targetDurationMs = pending.targetDurationMs
-                            viewContext.mainExecutor.execute { ttsProgress[target] = 95 }
+                            viewContext.mainExecutor.execute {
+                                ttsProgress[target] = 95
+                                ttsPhase[target] = "Saving"
+                                Log.d("YelinvoiceTTS", "subtitle=${target + 1} request=$requestId progress=95% phase=Saving")
+                            }
                             dubbingScope.launch(Dispatchers.IO) {
                                 runCatching {
                                     val directory = File(viewContext.filesDir, "subtitle-voices").apply { mkdirs() }
@@ -656,7 +669,8 @@ internal fun DubbingScreen(
                                         publishVoiceTrimDurations()
                                         ttsLoadedVoice.value = voice
                                         ttsProgress[target] = 100
-                                        Log.d("YelinvoiceTTS", "subtitle=${target + 1} request=$requestId progress=100% phase=completed")
+                                        ttsPhase[target] = "Completed"
+                                        Log.d("YelinvoiceTTS", "subtitle=${target + 1} request=$requestId progress=100% phase=Completed")
                                         pending.deferred.complete("")
                                     }
                                 }.onFailure { error ->
@@ -904,10 +918,11 @@ internal fun DubbingScreen(
                 if (ttsBusy && ttsAllModeHolder.value) {
                     val currentIndex = ttsTargetHolder.value
                     val currentPercent = ttsProgress[currentIndex] ?: 0
+                    val currentPhase = ttsPhase[currentIndex].orEmpty()
                     Column(modifier = Modifier.align(Alignment.CenterVertically), horizontalAlignment = Alignment.End) {
                         Text("ပြီး ${ttsDoneCount.intValue}/${ttsTotalCount.intValue} • ကျန် ${ (ttsTotalCount.intValue - ttsProcessedCount.intValue).coerceAtLeast(0) }", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
                         if (currentIndex >= 0) {
-                            Text("Sub ${currentIndex + 1}: $currentPercent%", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                            Text("Sub ${currentIndex + 1}: $currentPercent% $currentPhase", color = Color(0xFFB7F6FF), fontSize = 9.sp)
                             LinearProgressIndicator(
                                 progress = { currentPercent.coerceIn(0, 100) / 100f },
                                 modifier = Modifier.width(82.dp).height(4.dp).clip(RoundedCornerShape(3.dp)),
@@ -960,6 +975,7 @@ internal fun DubbingScreen(
                 playing = safeIndex == playingIndex,
                 generating = ttsBusy && ttsTargetHolder.value == safeIndex,
                 generationProgress = ttsProgress[safeIndex] ?: 0,
+                generationPhase = ttsPhase[safeIndex].orEmpty(),
                 selectedVoice = voiceSelections[safeIndex] ?: "shoon",
                 voicePackInstalled = installedVoices[voiceSelections[safeIndex] ?: "shoon"] == true,
                 voiceDownloadProgress = downloadingVoices[voiceSelections[safeIndex] ?: "shoon"],
@@ -1956,6 +1972,7 @@ private fun SubtitleVoiceCard(
     playing: Boolean,
     generating: Boolean,
     generationProgress: Int,
+    generationPhase: String,
     selectedVoice: String,
     voicePackInstalled: Boolean,
     voiceDownloadProgress: Float?,
@@ -2040,7 +2057,7 @@ private fun SubtitleVoiceCard(
             ) {
                 Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generating) "Generating $generationProgress%" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (generating) "Generating $generationProgress% $generationPhase" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (recordedFile != null) {
                 val (remInteraction, remSnappy) = rememberSnappyButton()
@@ -2054,7 +2071,7 @@ private fun SubtitleVoiceCard(
                 color = Cyan,
                 trackColor = Color(0xFF41485B)
             )
-            Text("Progress test: $generationProgress% • Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
+            Text("Progress test: $generationProgress% $generationPhase • Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
         }
     }
 }
