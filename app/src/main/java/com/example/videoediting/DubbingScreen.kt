@@ -189,6 +189,11 @@ internal fun DubbingScreen(
             putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
         }
     }
+    // Master voice used only by the All Generate action. Selecting Thazin here
+    // must make every subtitle use Thazin for that batch.
+    val allGenerateVoice = remember {
+        mutableStateOf(initialVoiceSelections[0].takeIf { it in YelinvoiceVoices } ?: "shoon")
+    }
     val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
             initialVoiceSpeeds.forEach { (index, speed) -> put(index, speed.coerceIn(0.75f, 1.5f)) }
@@ -343,10 +348,10 @@ internal fun DubbingScreen(
     }
 
     /** Generates one subtitle. Returns null on success, or a short error text. Never throws (except cancellation). */
-    suspend fun runVoiceCue(index: Int): String? {
+    suspend fun runVoiceCue(index: Int, forcedVoice: String? = null): String? {
         val cue = cues.getOrNull(index) ?: return "Subtitle မတွေ့ပါ"
         if (cue.text.isBlank()) return "စာသားမရှိပါ"
-        val voice = voiceSelections[index] ?: "shoon"
+        val voice = forcedVoice ?: voiceSelections[index] ?: "shoon"
         if (installedVoices[voice] != true) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
         val speed = voiceSpeeds[index] ?: 1f
         val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
@@ -406,28 +411,25 @@ internal fun DubbingScreen(
 
     fun generateAllOfflineVoices() {
         if (cues.isEmpty()) return
-        val missing = cues.indices.map { voiceSelections[it] ?: "shoon" }.filter { installedVoices[it] != true }.distinct()
+        val masterVoice = allGenerateVoice.value
+        val missing = listOf(masterVoice).filter { installedVoices[it] != true }
         if (missing.isNotEmpty()) {
             missing.forEach { downloadVoicePack(it) }
-            screenMessage = "လိုအပ်တဲ့ voice pack များကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
+            screenMessage = "${voiceDisplayName(masterVoice)} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
             return
         }
         cancelVoiceJob()
         val indices = cues.indices.toList()
-        val voices = indices.map { voiceSelections[it] ?: "shoon" }
-        // group by voice (already loaded voice first) so a model is never reloaded in the middle of the queue
-        val voiceOrder = (listOf(ttsLoadedVoice.value) + voices).distinct()
-        val order = indices.sortedBy { voiceOrder.indexOf(voices[it]) }
         ttsAllModeHolder.value = true
         ttsBusy = true
         ttsDoneCount.intValue = 0
-        ttsTotalCount.intValue = order.size
-        screenMessage = "Subtitle ${order.size} ခုအတွက် offline voice ဖန်တီးနေပါသည်…"
+        ttsTotalCount.intValue = indices.size
+        screenMessage = "${voiceDisplayName(masterVoice)} ဖြင့် Subtitle ${indices.size} ခုအတွက် offline voice ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
             val failures = ArrayList<String>()
             var done = 0
-            for (index in order) {
-                val error = runVoiceCue(index)
+            for (index in indices) {
+                val error = runVoiceCue(index, forcedVoice = masterVoice)
                 if (error == null) {
                     done++
                     ttsDoneCount.intValue = done
@@ -850,6 +852,7 @@ internal fun DubbingScreen(
                 selectedVoices = voiceSelections.toMap(),
                 onAllVoiceChange = { voice ->
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
+                    allGenerateVoice.value = voice
                     cues.indices.forEach { index -> voiceSelections[index] = voice }
                     publishVoiceSelections()
                     if (installedVoices[voice] != true) downloadVoicePack(voice)
