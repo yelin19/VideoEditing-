@@ -256,6 +256,11 @@ internal fun DubbingScreen(
             YelinvoiceVoices.forEach { put(it, isYelinvoiceVoiceInstalled(context, it)) }
         }
     }
+    val resumableVoices = remember(context) {
+        mutableStateMapOf<String, Boolean>().apply {
+            YelinvoiceVoices.forEach { put(it, hasYelinvoiceVoicePackPartial(context, it)) }
+        }
+    }
     val downloadingVoices = remember { mutableStateMapOf<String, Float>() }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
@@ -292,9 +297,11 @@ internal fun DubbingScreen(
                 dubbingScope.launch(Dispatchers.Main.immediate) { downloadingVoices[voice] = progress }
             }.onSuccess {
                 installedVoices[voice] = true
+                resumableVoices[voice] = false
                 downloadingVoices.remove(voice)
                 screenMessage = "${voiceDisplayName(voice)} voice pack ကို သိမ်းပြီးပါပြီ။ Internet မလိုဘဲ Generate လုပ်နိုင်ပါပြီ။"
             }.onFailure { error ->
+                resumableVoices[voice] = hasYelinvoiceVoicePackPartial(context, voice)
                 downloadingVoices.remove(voice)
                 screenMessage = "${voiceDisplayName(voice)} download မအောင်မြင်ပါ: ${error.message ?: "unknown error"}"
             }
@@ -876,6 +883,7 @@ internal fun DubbingScreen(
                 cues = cues,
                 selectedVoices = voiceSelections.toMap(),
                 installedVoices = installedVoices.toMap(),
+                resumableVoices = resumableVoices.toMap(),
                 downloadingVoices = downloadingVoices.toMap(),
                 onAllVoiceChange = { voice ->
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
@@ -1792,6 +1800,7 @@ private fun AllSubtitleVoicePicker(
     cues: List<SubtitleCue>,
     selectedVoices: Map<Int, String>,
     installedVoices: Map<String, Boolean>,
+    resumableVoices: Map<String, Boolean>,
     downloadingVoices: Map<String, Float>,
     onAllVoiceChange: (String) -> Unit,
     onDownloadVoice: (String) -> Unit
@@ -1833,6 +1842,7 @@ private fun AllSubtitleVoicePicker(
             YelinvoiceVoicePacks.forEach { pack ->
                 val selected = (allSelectedVoice ?: "") == pack.id
                 val installed = installedVoices[pack.id] == true
+                val resumable = resumableVoices[pack.id] == true
                 val progress = downloadingVoices[pack.id]
                 Row(
                     modifier = Modifier.fillMaxWidth()
@@ -1854,7 +1864,7 @@ private fun AllSubtitleVoicePicker(
                             modifier = Modifier.height(30.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp),
                             shape = RoundedCornerShape(7.dp)
-                        ) { Text("Download", fontSize = 9.sp) }
+                        ) { Text(if (resumable) "Resume" else "Download", fontSize = 9.sp) }
                     }
                 }
             }

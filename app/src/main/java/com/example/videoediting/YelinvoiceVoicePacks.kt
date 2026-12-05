@@ -31,6 +31,11 @@ internal fun isYelinvoiceVoiceInstalled(context: Context, voice: String): Boolea
     return MODEL_FILES.all { File(directory, it).isFile && File(directory, it).length() > 1024L }
 }
 
+internal fun hasYelinvoiceVoicePackPartial(context: Context, voice: String): Boolean {
+    val directory = yelinvoicePackDirectory(context, voice)
+    return MODEL_FILES.any { File(directory, "$it.part").isFile && File(directory, "$it.part").length() > 0L }
+}
+
 internal suspend fun downloadYelinvoiceVoice(
     context: Context,
     voice: String,
@@ -42,20 +47,30 @@ internal suspend fun downloadYelinvoiceVoice(
         MODEL_FILES.forEachIndexed { fileIndex, fileName ->
             val target = File(directory, fileName)
             val partial = File(directory, "$fileName.part")
+            var resumedBytes = partial.takeIf { it.isFile }?.length()?.coerceAtLeast(0L) ?: 0L
             val connection = (URL("$MODEL_ROOT/$voice/$fileName?download=true").openConnection() as HttpURLConnection).apply {
                 connectTimeout = 30_000
                 readTimeout = 120_000
                 instanceFollowRedirects = true
                 requestMethod = "GET"
+                if (resumedBytes > 0L) setRequestProperty("Range", "bytes=$resumedBytes-")
             }
             try {
                 connection.connect()
-                check(connection.responseCode in 200..299) { "Download failed (${connection.responseCode}) for $voice/$fileName" }
-                val total = connection.contentLengthLong.coerceAtLeast(1L)
+                val responseCode = connection.responseCode
+                check(responseCode == HttpURLConnection.HTTP_OK || responseCode == HttpURLConnection.HTTP_PARTIAL) {
+                    "Download failed ($responseCode) for $voice/$fileName"
+                }
+                // Some servers ignore Range and return the complete file. In that case
+                // restart this file rather than appending a duplicate from byte zero.
+                val append = resumedBytes > 0L && responseCode == HttpURLConnection.HTTP_PARTIAL
+                if (!append) resumedBytes = 0L
+                val total = (resumedBytes + connection.contentLengthLong).coerceAtLeast(1L)
+                onProgress(((fileIndex + (resumedBytes.toFloat() / total)).toFloat() / MODEL_FILES.size).coerceIn(0f, 1f))
                 connection.inputStream.use { input ->
-                    partial.outputStream().use { output ->
+                    partial.outputStream(append = append).use { output ->
                         val buffer = ByteArray(128 * 1024)
-                        var copied = 0L
+                        var copied = resumedBytes
                         var read: Int
                         while (input.read(buffer).also { read = it } >= 0) {
                             if (read == 0) continue
