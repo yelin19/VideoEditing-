@@ -1779,8 +1779,9 @@ private class PendingTts(
 private data class FittedWav(val bytes: ByteArray, val durationMs: Long)
 
 /**
- * Fit generated PCM16 WAV audio to a subtitle interval only when it is too long.
- * Shorter/faster audio is returned byte-for-byte unchanged.
+ * Keep generated speech at its natural speed. If it is longer than the subtitle
+ * interval, cut the tail at the interval boundary; never resample/time-compress it.
+ * Shorter audio is returned byte-for-byte unchanged and is allowed to end early.
  */
 private fun fitWavToSubtitleDuration(
     wavBytes: ByteArray,
@@ -1842,39 +1843,17 @@ private fun fitWavToSubtitleDuration(
         return FittedWav(wavBytes, sourceDurationMs.coerceAtLeast(MIN_CLIP_MS))
     }
 
-    val targetFrames = (targetDurationMs * sampleRate / 1000L).toInt().coerceAtLeast(1)
-    val newData = ByteArray(targetFrames * bytesPerFrame)
-    fun readSample(frame: Int, channel: Int): Int {
-        val offset = dataOffset + frame.coerceIn(0, sourceFrames - 1) * bytesPerFrame + channel * 2
-        val unsigned = (wavBytes[offset].toInt() and 0xFF) or
-            ((wavBytes[offset + 1].toInt() and 0xFF) shl 8)
-        return if (unsigned >= 32768) unsigned - 65536 else unsigned
-    }
-    fun writeShortLe(bytes: ByteArray, offset: Int, value: Int) {
-        val sample = value.coerceIn(-32768, 32767)
-        bytes[offset] = (sample and 0xFF).toByte()
-        bytes[offset + 1] = ((sample ushr 8) and 0xFF).toByte()
-    }
-    for (frame in 0 until targetFrames) {
-        val sourcePosition = frame.toDouble() * (sourceFrames - 1).toDouble() / (targetFrames - 1).coerceAtLeast(1).toDouble()
-        val leftFrame = sourcePosition.toInt().coerceIn(0, sourceFrames - 1)
-        val rightFrame = (leftFrame + 1).coerceAtMost(sourceFrames - 1)
-        val fraction = sourcePosition - leftFrame
-        for (channel in 0 until channels) {
-            val value = (readSample(leftFrame, channel) * (1.0 - fraction) + readSample(rightFrame, channel) * fraction).toInt()
-            writeShortLe(newData, frame * bytesPerFrame + channel * 2, value)
-        }
-    }
-
-    val output = wavBytes.copyOf(dataOffset + newData.size)
-    System.arraycopy(newData, 0, output, dataOffset, newData.size)
+    val targetFrames = (targetDurationMs * sampleRate / 1000L).toInt().coerceAtLeast(1).coerceAtMost(sourceFrames)
+    val newDataSize = targetFrames * bytesPerFrame
+    // Hard-cut the tail instead of resampling: speech tempo and pitch remain natural.
+    val output = wavBytes.copyOf(dataOffset + newDataSize)
     fun putIntLe(bytes: ByteArray, offset: Int, value: Int) {
         bytes[offset] = (value and 0xFF).toByte()
         bytes[offset + 1] = ((value ushr 8) and 0xFF).toByte()
         bytes[offset + 2] = ((value ushr 16) and 0xFF).toByte()
         bytes[offset + 3] = ((value ushr 24) and 0xFF).toByte()
     }
-    putIntLe(output, dataOffset - 4, newData.size)
+    putIntLe(output, dataOffset - 4, newDataSize)
     putIntLe(output, 4, output.size - 8)
     return FittedWav(output, targetFrames.toLong() * 1000L / sampleRate)
 }

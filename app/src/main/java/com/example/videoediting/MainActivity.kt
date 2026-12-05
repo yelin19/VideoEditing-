@@ -1565,6 +1565,8 @@ private fun buildRecordedVoiceSequences(
     val validTracks = voiceTracks.filter { (index, path) -> index in cues.indices && File(path).isFile && File(path).length() > 0L }
     if (validTracks.isEmpty()) return emptyList()
     val totalDurationMs = (if (videoDurationMs > 0L) videoDurationMs else cues.maxOfOrNull { it.endMs } ?: 0L).coerceAtLeast(1L)
+    // Keep one sequence per subtitle. Composition mixes these parallel audio
+    // sequences, so overlapping cues remain audible at the same time.
     return validTracks.mapNotNull { (index, trackPath) ->
         val cue = cues[index]
         val timingOffset = voiceOffsets[index] ?: 0L
