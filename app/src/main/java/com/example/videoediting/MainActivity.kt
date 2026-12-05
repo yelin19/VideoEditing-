@@ -124,7 +124,15 @@ private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
 private data class BlurRect(val x: Float = .22f, val y: Float = .70f, val w: Float = .56f, val h: Float = .11f)
 private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
-internal data class SubtitleCue(val startMs: Long, val endMs: Long, val text: String)
+internal enum class SpeakerType(val label: String) {
+    MAN("Man"), WOMAN("Woman"), CHILD("Child"), ELDERLY("Elderly"), UNKNOWN("Unknown")
+}
+internal data class SubtitleCue(
+    val startMs: Long,
+    val endMs: Long,
+    val text: String,
+    val speaker: SpeakerType = SpeakerType.UNKNOWN
+)
 private data class EditorPreset(
     val mirror: Boolean,
     val zoom: Float,
@@ -456,13 +464,13 @@ private fun EditorScreen() {
         }
         Spacer(Modifier.height(10.dp))
         SectionTitle("SUBTITLES · PASTE OR IMPORT TEXT")
-        Text("Each line: [start - end] subtitle text. Supports mm:ss and hh:mm:ss, with optional decimal seconds.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+        Text("Each line: [start - end] Speaker: dialogue. Supports Man, Woman, Child and Elderly labels.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
         OutlinedTextField(
             value = subtitleScript,
             onValueChange = { subtitleScript = it },
             modifier = Modifier.fillMaxWidth().heightIn(min = 170.dp, max = 300.dp),
             label = { Text("Timed subtitle lines") },
-            placeholder = { Text("[00:00 - 00:02.5] မြစ်ကမ်းဘေးမှာ လမ်းလျှောက်လာတဲ့\n[00:02.5 - 00:05.0] မိန်းကလေးဟာ သားရဲကို တွေ့တယ်") },
+            placeholder = { Text("[00:00 - 00:02.5] Child: Let me go.\n[00:02.5 - 00:05.0] Man: Stay away from her.") },
             minLines = 6,
             maxLines = 14
         )
@@ -475,7 +483,11 @@ private fun EditorScreen() {
             OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/plain", "application/x-subrip", "text/srt", "*/*")) }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Import .txt / .srt") }
         }
         if (subtitleCues.isNotEmpty()) {
+            val speakerSummary = subtitleCues.groupingBy { it.speaker }.eachCount()
+                .filter { it.key != SpeakerType.UNKNOWN }
+                .entries.joinToString(" · ") { "${it.key.label}: ${it.value}" }
             Text("${subtitleCues.size} subtitle lines loaded · edit the text above, then Apply again", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text(if (speakerSummary.isBlank()) "Speaker groups: Unknown" else "Speaker groups · $speakerSummary", color = Accent, fontSize = 11.sp)
             Text("Drag the subtitle text on the preview to move it. Adjust its size with the slider below.", color = Accent, fontSize = 11.sp)
             Text("Timing delay · ${"%+.1f".format(subtitleOffsetMs / 1000f)} sec", color = Color(0xFFBEC2D0), fontSize = 12.sp)
             Slider(value = subtitleOffsetMs, onValueChange = { subtitleOffsetMs = it }, valueRange = -5000f..5000f, steps = 39)
@@ -676,7 +688,13 @@ private fun EditorScreen() {
             initialVoiceSelections = voiceSelections,
             initialVoiceSpeeds = voiceSpeeds,
             initialMuteOriginal = muteOriginal,
-            onCuesChange = { cues -> subtitleCues = cues; subtitleScript = cues.joinToString("\n") { cue -> "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] ${cue.text}" } },
+            onCuesChange = { cues ->
+                subtitleCues = cues
+                subtitleScript = cues.joinToString("\n") { cue ->
+                    val speakerPrefix = if (cue.speaker == SpeakerType.UNKNOWN) "" else "${cue.speaker.label}: "
+                    "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] $speakerPrefix${cue.text}"
+                }
+            },
             onVoiceTracksChange = { tracks -> voiceTracks = tracks.filterValues { File(it).isFile && File(it).length() > 0L } },
             onVoiceOffsetsChange = { offsets -> voiceOffsets = offsets },
             onVoiceTrimDurationsChange = { durations -> voiceTrimDurations = durations },
@@ -1763,11 +1781,27 @@ private fun parseSubtitleScript(raw: String): List<SubtitleCue> {
         val start = parseSubtitleTime(range[0].trim())
         val end = parseSubtitleTime(range[1].trim())
         if (end <= start) error("Line ${index + 1}: end time must be later than start time")
-        cues += SubtitleCue(start, end, match.groupValues[2].trim())
+        val (speaker, text) = parseSpeakerLabel(match.groupValues[2].trim())
+        cues += SubtitleCue(start, end, text, speaker)
     }
     require(cues.isNotEmpty()) { "Add at least one line in [start - end] subtitle text format." }
     require(cues.size <= 20_000) { "Subtitle text contains too many lines." }
     return cues.sortedBy { it.startMs }
+}
+
+private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
+    val match = Regex("^\\s*([^:]{1,24})\\s*:\\s*(.+)$", RegexOption.DOT_MATCHES_ALL).matchEntire(raw)
+        ?: return SpeakerType.UNKNOWN to raw.trim()
+    val normalized = match.groupValues[1].trim().lowercase()
+        .replace(Regex("[^a-z\\u00C0-\\uFFFF]"), "")
+    val speaker = when (normalized) {
+        "man", "male", "boy", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
+        "woman", "female", "girl", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
+        "child", "kid", "ကလေး" -> SpeakerType.CHILD
+        "elderly", "oldman", "oldwoman", "grandpa", "grandma", "granny", "လူကြီး", "အဘိုး", "အဘွား" -> SpeakerType.ELDERLY
+        else -> SpeakerType.UNKNOWN
+    }
+    return speaker to match.groupValues[2].trim()
 }
 
 private fun parseSubtitleTime(value: String): Long {
@@ -1799,7 +1833,10 @@ private fun parseSrtText(raw: String): List<SubtitleCue> {
         val start = parseSubtitleTime(match.groupValues[1].replace(',', '.'))
         val end = parseSubtitleTime(match.groupValues[2].replace(',', '.'))
         val text = lines.drop(lineIndex + 1).joinToString(" ").replace(Regex("<[^>]*>"), "").trim()
-        if (text.isBlank() || end <= start) null else SubtitleCue(start, end, text)
+        if (text.isBlank() || end <= start) null else {
+            val (speaker, spokenText) = parseSpeakerLabel(text)
+            SubtitleCue(start, end, spokenText, speaker)
+        }
     }.sortedBy { it.startMs }
     require(cues.isNotEmpty()) { "No valid SRT subtitle lines were found." }
     require(cues.size <= 20_000) { "Subtitle file contains too many lines." }

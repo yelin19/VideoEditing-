@@ -152,6 +152,8 @@ private fun voiceDisplayName(id: String): String = when (id) {
     "htet-myat" -> "Htet Myat"
     else -> id
 }
+private fun cuesForSpeaker(cues: List<SubtitleCue>, speaker: SpeakerType): List<Int> =
+    cues.indices.filter { cues[it].speaker == speaker }
 
 @Composable
 internal fun DubbingScreen(
@@ -190,6 +192,19 @@ internal fun DubbingScreen(
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
+        }
+    }
+    val speakerVoices = remember {
+        mutableStateMapOf<SpeakerType, String>().apply {
+            put(SpeakerType.MAN, "ko-banyar")
+            put(SpeakerType.WOMAN, "thazin")
+            put(SpeakerType.CHILD, "shoon")
+            put(SpeakerType.ELDERLY, "htet-myat")
+            SpeakerType.entries.forEach { speaker ->
+                cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
+                    initialVoiceSelections[index]?.takeIf { it in YelinvoiceVoices }?.let { put(speaker, it) }
+                }
+            }
         }
     }
     // Master voice used only by the All Generate action. Selecting Thazin here
@@ -492,8 +507,12 @@ internal fun DubbingScreen(
 
     fun generateAllOfflineVoices() {
         if (cues.isEmpty()) return
-        val indices = cues.indices.toList()
-        val requestedVoices = indices.associateWith { voiceSelections[it] ?: "shoon" }
+        val orderedIndices = listOf(SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY, SpeakerType.UNKNOWN)
+            .flatMap { speaker -> cues.indices.filter { cues[it].speaker == speaker } }
+        val indices = orderedIndices.ifEmpty { cues.indices.toList() }
+        val requestedVoices = indices.associateWith { index ->
+            speakerVoices[cues[index].speaker] ?: voiceSelections[index] ?: "shoon"
+        }
         val selectedVoiceIds = requestedVoices.values.distinct()
         val mixedVoices = selectedVoiceIds.size > 1
         val missing = selectedVoiceIds.filter { installedVoices[it] != true }
@@ -1003,16 +1022,16 @@ internal fun DubbingScreen(
                     }
                 }
             }
-            AllSubtitleVoicePicker(
+            SpeakerVoiceAssignments(
                 cues = cues,
-                selectedVoices = voiceSelections.toMap(),
+                speakerVoices = speakerVoices.toMap(),
                 installedVoices = installedVoices.toMap(),
                 resumableVoices = resumableVoices.toMap(),
                 downloadingVoices = downloadingVoices.toMap(),
-                onAllVoiceChange = { voice ->
+                onSpeakerVoiceChange = { speaker, voice ->
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
-                    allGenerateVoice.value = voice
-                    cues.indices.forEach { index -> voiceSelections[index] = voice }
+                    speakerVoices[speaker] = voice
+                    cues.indices.filter { cues[it].speaker == speaker }.forEach { index -> voiceSelections[index] = voice }
                     publishVoiceSelections()
                 },
                 onDownloadVoice = { voice -> downloadVoicePack(voice) }
@@ -1061,6 +1080,9 @@ internal fun DubbingScreen(
                 onPlayStop = { index -> if (playingIndex == index) stopVoicePreview() else startVoicePreview(index) },
                 onVoiceChange = { index, voice ->
                     voiceSelections[index] = voice
+                    cues.getOrNull(index)?.speaker?.let { speaker ->
+                        if (speaker != SpeakerType.UNKNOWN) speakerVoices[speaker] = voice
+                    }
                     publishVoiceSelections()
                     if (installedVoices[voice] != true) downloadVoicePack(voice)
                 },
@@ -1954,6 +1976,58 @@ private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
         runCatching { codec?.stop() }
         runCatching { codec?.release() }
         runCatching { extractor.release() }
+    }
+}
+
+@Composable
+private fun SpeakerVoiceAssignments(
+    cues: List<SubtitleCue>,
+    speakerVoices: Map<SpeakerType, String>,
+    installedVoices: Map<String, Boolean>,
+    resumableVoices: Map<String, Boolean>,
+    downloadingVoices: Map<String, Float>,
+    onSpeakerVoiceChange: (SpeakerType, String) -> Unit,
+    onDownloadVoice: (String) -> Unit
+) {
+    val speakers = listOf(SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY)
+    Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+        Text("Voice assignment · All Generate order: Man → Woman → Child → Elderly", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        speakers.forEach { speaker ->
+            var expanded by remember { mutableStateOf(false) }
+            val count = cues.count { it.speaker == speaker }
+            val selected = speakerVoices[speaker] ?: "shoon"
+            Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
+                OutlinedButton(
+                    onClick = { expanded = true },
+                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    shape = RoundedCornerShape(9.dp)
+                ) {
+                    Text("${speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    when {
+                        installedVoices[selected] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
+                        downloadingVoices[selected] != null -> Text("${((downloadingVoices[selected] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
+                        else -> Text("Download", color = Color(0xFFFFD27D), fontSize = 9.sp)
+                    }
+                }
+                DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                    YelinvoiceVoicePacks.forEach { pack ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(if (selected == pack.id) "✓ ${pack.displayName}" else pack.displayName, color = if (selected == pack.id) Cyan else Color.White, fontSize = 11.sp)
+                                    Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                                }
+                            },
+                            onClick = {
+                                expanded = false
+                                onSpeakerVoiceChange(speaker, pack.id)
+                                if (installedVoices[pack.id] != true) onDownloadVoice(pack.id)
+                            }
+                        )
+                    }
+                }
+            }
+        }
     }
 }
 
