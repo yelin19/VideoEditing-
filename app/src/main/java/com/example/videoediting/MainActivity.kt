@@ -128,7 +128,7 @@ private const val OUTPUT_WIDTH = 720
 private const val OUTPUT_HEIGHT = 1280
 private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
-private const val MEDIA_PART_DURATION_MS = 5 * 60 * 1000L
+private const val AUDIO_PART_DURATION_MS = 5 * 60 * 1000L
 private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ရဲ့ audio ကို အကြိမ်ကြိမ်နားထောင်ပြီး မူရင်းစကားပြောကိုသာ တိတိကျကျ transcription ပြုလုပ်ပေးပါ။ Video ထဲက လှုပ်ရှားမှု၊ action၊ scene description များကို မယူပါနှင့်၊ မရေးပါနှင့်။ မကြားရတာကို မခန့်မှန်းပါနှင့်။ မူရင်း dialogue ကို ဘာသာမပြန်ပါနှင့်။
 
 APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script ပဲ ထုတ်ပေးပါ။
@@ -277,9 +277,6 @@ private fun EditorScreen() {
     var message by remember { mutableStateOf<String?>(null) }
     var exporting by remember { mutableStateOf(false) }
     var progress by remember { mutableFloatStateOf(0f) }
-    var splittingVideo by remember { mutableStateOf(false) }
-    var videoExportPart by remember { mutableIntStateOf(0) }
-    var videoExportPartCount by remember { mutableIntStateOf(0) }
     var activeTransformer by remember { mutableStateOf<Transformer?>(null) }
     var tempOutput by remember { mutableStateOf<File?>(null) }
     var extractingAudio by remember { mutableStateOf(false) }
@@ -374,8 +371,8 @@ private fun EditorScreen() {
         val savedParts = mutableListOf<String>()
 
         fun startAudioPart(partIndex: Int, durationMs: Long, partCount: Int) {
-            val startMs = partIndex * MEDIA_PART_DURATION_MS
-            val endMs = minOf(startMs + MEDIA_PART_DURATION_MS, durationMs)
+            val startMs = partIndex * AUDIO_PART_DURATION_MS
+            val endMs = minOf(startMs + AUDIO_PART_DURATION_MS, durationMs)
             val temp = File(context.cacheDir, "audio-$batchId-part-${partIndex + 1}.m4a")
             audioTempOutput = temp
             audioExtractionPart = partIndex + 1
@@ -455,7 +452,7 @@ private fun EditorScreen() {
                 }
                 val durationMs = withContext(Dispatchers.IO) { mediaDurationMs(context, source) }
                 check(durationMs > 0L) { "Could not determine the selected video's duration." }
-                val partCount = ((durationMs + MEDIA_PART_DURATION_MS - 1L) / MEDIA_PART_DURATION_MS).toInt()
+                val partCount = ((durationMs + AUDIO_PART_DURATION_MS - 1L) / AUDIO_PART_DURATION_MS).toInt()
                 audioExtractionPartCount = partCount
                 startAudioPart(0, durationMs, partCount)
             }.onFailure {
@@ -482,15 +479,7 @@ private fun EditorScreen() {
         while (isActive && (exporting || extractingAudio)) {
             activeTransformer?.let { current ->
                 val holder = ProgressHolder()
-                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
-                    val stageProgress = holder.progress / 100f
-                    progress = if (splittingVideo) {
-                        val totalParts = videoExportPartCount.coerceAtLeast(1)
-                        (.5f + .5f * (((videoExportPart - 1).coerceAtLeast(0) + stageProgress) / totalParts)).coerceIn(0f, 1f)
-                    } else {
-                        stageProgress * .5f
-                    }
-                }
+                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress = holder.progress / 100f
             }
             activeAudioTransformer?.let { current ->
                 val holder = ProgressHolder()
@@ -880,9 +869,6 @@ private fun EditorScreen() {
                 val source = videoUri
                 if (source == null) { message = "Choose a video first."; return@Button }
                 progress = 0f
-                splittingVideo = false
-                videoExportPart = 0
-                videoExportPartCount = 0
                 exporting = true
                 screenScope.launch {
                     runCatching {
@@ -938,117 +924,30 @@ private fun EditorScreen() {
                         val transformer = Transformer.Builder(context).setEncoderFactory(compactEncoderFactory).addListener(object : Transformer.Listener {
                             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                                 activeTransformer = null
-                                splittingVideo = true
                                 screenScope.launch {
-                                    runCatching {
-                                        val durationMs = withContext(Dispatchers.IO) { mediaDurationMs(context, Uri.fromFile(temp)) }
-                                        check(durationMs > 0L) { "Could not determine the rendered video's duration." }
-                                        val partCount = ((durationMs + MEDIA_PART_DURATION_MS - 1L) / MEDIA_PART_DURATION_MS).toInt()
-                                        videoExportPartCount = partCount
-                                        val batchId = UUID.randomUUID().toString().take(8)
-                                        val savedVideoParts = mutableListOf<String>()
-
-                                        fun startVideoPart(partIndex: Int) {
-                                            val startMs = partIndex * MEDIA_PART_DURATION_MS
-                                            val endMs = minOf(startMs + MEDIA_PART_DURATION_MS, durationMs)
-                                            val partTemp = File(context.cacheDir, "video-$batchId-part-${partIndex + 1}.mp4")
-                                            videoExportPart = partIndex + 1
-                                            runCatching {
-                                                val clippedVideo = MediaItem.Builder()
-                                                    .setUri(Uri.fromFile(temp))
-                                                    .setClippingConfiguration(
-                                                        MediaItem.ClippingConfiguration.Builder()
-                                                            .setStartPositionMs(startMs)
-                                                            .setEndPositionMs(endMs)
-                                                            .build()
-                                                    )
-                                                    .build()
-                                                val partItem = EditedMediaItem.Builder(clippedVideo).build()
-                                                val partComposition = Composition.Builder(
-                                                    EditedMediaItemSequence.Builder(partItem).build()
-                                                ).build()
-                                                val partEncoderFactory = DefaultEncoderFactory.Builder(context)
-                                                    .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(OUTPUT_VIDEO_BITRATE).build())
-                                                    .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(OUTPUT_AUDIO_BITRATE).build())
-                                                    .build()
-                                                val partTransformer = Transformer.Builder(context)
-                                                    .setEncoderFactory(partEncoderFactory)
-                                                    .addListener(object : Transformer.Listener {
-                                                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                                                            activeTransformer = null
-                                                            screenScope.launch {
-                                                                runCatching {
-                                                                    withContext(Dispatchers.IO) {
-                                                                        saveVideoPart(context, partTemp, batchId, partIndex + 1, partCount)
-                                                                    }
-                                                                }.onSuccess { uri ->
-                                                                    withContext(Dispatchers.IO) { partTemp.delete() }
-                                                                    savedVideoParts += uri.toString()
-                                                                    if (partIndex + 1 < partCount) {
-                                                                        startVideoPart(partIndex + 1)
-                                                                    } else {
-                                                                        withContext(Dispatchers.IO) { temp.delete() }
-                                                                        tempOutput = null
-                                                                        splittingVideo = false
-                                                                        resetEditorAfterExport()
-                                                                        exporting = false
-                                                                        progress = 1f
-                                                                        Toast.makeText(context, "$partCount video part(s) saved to Documents/yelin/video", Toast.LENGTH_LONG).show()
-                                                                        message = "Video split into $partCount MP4 part(s), up to 5 minutes each, and saved to Documents/yelin/video.\n${savedVideoParts.joinToString("\n")}"
-                                                                    }
-                                                                }.onFailure {
-                                                                    Log.e("VideoEditing", "Video part ${partIndex + 1} could not be saved", it)
-                                                                    withContext(Dispatchers.IO) { partTemp.delete(); temp.delete() }
-                                                                    tempOutput = null
-                                                                    activeTransformer = null
-                                                                    splittingVideo = false
-                                                                    exporting = false
-                                                                    message = "Video part ${partIndex + 1}/$partCount could not be saved: ${exportErrorDetail(it)}. ${savedVideoParts.size} earlier part(s), if any, remain in Documents/yelin/video."
-                                                                }
-                                                            }
-                                                        }
-
-                                                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                                                            Log.e("VideoEditing", "Video part ${partIndex + 1} failed with code ${exportException.errorCode}", exportException)
-                                                            partTemp.delete()
-                                                            temp.delete()
-                                                            tempOutput = null
-                                                            activeTransformer = null
-                                                            splittingVideo = false
-                                                            exporting = false
-                                                            message = "Video part ${partIndex + 1}/$partCount failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}. ${savedVideoParts.size} earlier part(s), if any, remain in Documents/yelin/video."
-                                                        }
-                                                    })
-                                                    .build()
-                                                activeTransformer = partTransformer
-                                                partTransformer.start(partComposition, partTemp.absolutePath)
-                                            }.onFailure {
-                                                partTemp.delete()
-                                                temp.delete()
-                                                tempOutput = null
-                                                activeTransformer = null
-                                                splittingVideo = false
-                                                exporting = false
-                                                message = "Couldn't create video part ${partIndex + 1}/$partCount: ${exportErrorDetail(it)}. ${savedVideoParts.size} earlier part(s), if any, remain in Documents/yelin/video."
-                                            }
+                                    runCatching { withContext(Dispatchers.IO) { saveToGallery(context, temp) } }
+                                        .onSuccess { uri ->
+                                            withContext(Dispatchers.IO) { temp.delete() }
+                                            tempOutput = null
+                                            resetEditorAfterExport()
+                                            exporting = false
+                                            progress = 1f
+                                            Toast.makeText(context, "Full video saved to Documents/yelin/video. Editor reset for a new video.", Toast.LENGTH_LONG).show()
+                                            message = "Full video exported as one MP4 and saved to Documents/yelin/video.\n$uri\n\nEditor reset. You can start a new video now."
                                         }
-
-                                        startVideoPart(0)
-                                    }.onFailure {
-                                        Log.e("VideoEditing", "Could not split rendered video", it)
-                                        withContext(Dispatchers.IO) { temp.delete() }
-                                        tempOutput = null
-                                        splittingVideo = false
-                                        exporting = false
-                                        message = "Could not split the finished video into 5-minute parts: ${exportErrorDetail(it)}"
-                                    }
+                                        .onFailure {
+                                            Log.e("VideoEditing", "Rendered MP4 could not be saved to Gallery", it)
+                                            withContext(Dispatchers.IO) { temp.delete() }
+                                            tempOutput = null
+                                            exporting = false
+                                            message = "The render finished, but the MP4 could not be saved to Gallery: ${exportErrorDetail(it)}"
+                                        }
                                 }
                             }
                             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
                                 Log.e("VideoEditing", "Export failed with code ${exportException.errorCode}", exportException)
                                 activeTransformer = null
                                 exporting = false
-                                splittingVideo = false
                                 temp.delete()
                                 tempOutput = null
                                 message = "Export failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
@@ -1060,7 +959,6 @@ private fun EditorScreen() {
                         tempOutput?.delete()
                         tempOutput = null
                         exporting = false
-                        splittingVideo = false
                         activeTransformer = null
                         message = "Couldn't start export: ${exportErrorDetail(it)}"
                     }
@@ -1068,17 +966,14 @@ private fun EditorScreen() {
             },
             modifier = exportSnappy.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
         ) {
-            if (exporting) {
-                CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White)
-                Spacer(Modifier.width(10.dp))
-                Text(if (splittingVideo) "Creating video part $videoExportPart/$videoExportPartCount · ${(progress * 100).roundToInt()}%" else "Rendering edited video · ${(progress * 100).roundToInt()}%")
-            } else { Text("Export video in 5-minute parts", fontWeight = FontWeight.Bold) }
+            if (exporting) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text("Exporting ${(progress * 100).roundToInt()}%") }
+            else { Text("Export full MP4 to yelin/video", fontWeight = FontWeight.Bold) }
         }
         if (exporting) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 9.dp), color = Accent)
         Spacer(Modifier.height(18.dp))
         Text("720p · 720 × 1280 · 1.2 Mbps video", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Text("Each MP4 is up to 5 minutes; the last part may be shorter.", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Text("Saved to Documents/yelin/video (5-minute parts)", color = Color(0xFF858BA0), fontSize = 11.sp)
+        Text("About 9–10 MB/min; varies with video and audio.", color = Color(0xFF858BA0), fontSize = 11.sp)
+        Text("Saved to Documents/yelin/video (full video)", color = Color(0xFF858BA0), fontSize = 11.sp)
         Spacer(Modifier.height(24.dp))
         }
     }
@@ -1846,9 +1741,14 @@ private class GainAudioProcessor(private val gain: Float) : BaseAudioProcessor()
     }
 }
 
-private fun saveVideoPart(context: Context, source: File, batchId: String, partNumber: Int, partCount: Int): Uri {
-    val displayName = "video-$batchId-part-${partNumber.toString().padStart(2, '0')}-of-${partCount.toString().padStart(2, '0')}.mp4"
-    return saveMediaFileToYelin(context, source, displayName, "video/mp4", "Documents/yelin/video")
+private fun saveToGallery(context: Context, source: File): Uri {
+    return saveMediaFileToYelin(
+        context = context,
+        source = source,
+        displayName = "video-${System.currentTimeMillis()}.mp4",
+        mimeType = "video/mp4",
+        relativePath = "Documents/yelin/video"
+    )
 }
 
 private fun exportErrorDetail(error: Throwable): String {
