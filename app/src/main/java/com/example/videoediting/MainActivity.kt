@@ -128,7 +128,7 @@ private const val OUTPUT_WIDTH = 720
 private const val OUTPUT_HEIGHT = 1280
 private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
-private const val AUDIO_PART_DURATION_MS = 10 * 60 * 1000L
+private const val AUDIO_PART_DURATION_MS = 5 * 60 * 1000L
 private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ရဲ့ audio ကို အကြိမ်ကြိမ်နားထောင်ပြီး မူရင်းစကားပြောကိုသာ တိတိကျကျ transcription ပြုလုပ်ပေးပါ။ Video ထဲက လှုပ်ရှားမှု၊ action၊ scene description များကို မယူပါနှင့်၊ မရေးပါနှင့်။ မကြားရတာကို မခန့်မှန်းပါနှင့်။ မူရင်း dialogue ကို ဘာသာမပြန်ပါနှင့်။
 
 APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script ပဲ ထုတ်ပေးပါ။
@@ -412,7 +412,7 @@ private fun EditorScreen() {
                                         audioExtractionPart = partCount
                                         val resultText = savedParts.joinToString("\n")
                                         Toast.makeText(context, "$partCount audio part(s) saved to Documents/yelin/audio", Toast.LENGTH_LONG).show()
-                                        message = "Original audio split into $partCount M4A part(s), up to 10 minutes each, and saved to Documents/yelin/audio.\n$resultText"
+                                        message = "Original audio split into $partCount M4A part(s), up to 5 minutes each, and saved to Documents/yelin/audio.\n$resultText"
                                     }
                                 }.onFailure {
                                     Log.e("VideoEditing", "Audio part ${partIndex + 1} could not be saved", it)
@@ -797,7 +797,7 @@ private fun EditorScreen() {
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
             SectionTitle("EXTRACT ORIGINAL AUDIO")
-            Text("မူရင်းအသံကို Documents/yelin/audio ထဲမှာ သိမ်းပါမယ်။ ၁၀ မိနစ်ကျော်ရင် ၁၀ မိနစ်စီ ခွဲပြီး နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text("မူရင်းအသံကို Documents/yelin/audio ထဲမှာ သိမ်းပါမယ်။ ၅ မိနစ်ကျော်ရင် ၅ မိနစ်စီ ခွဲပြီး နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { extractOriginalAudio() },
