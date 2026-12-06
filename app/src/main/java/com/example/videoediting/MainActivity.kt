@@ -779,19 +779,22 @@ private fun EditorScreen() {
         Spacer(Modifier.height(10.dp))
 
         SectionTitle("AUDIO")
-        SettingSwitch("Play original video audio", "Enable to hear it together with added audio", !muteOriginal) { muteOriginal = !it }
+        SettingSwitch("Play original video audio", "Enable to mix it with background music", !muteOriginal) { muteOriginal = !it }
         Text("Video volume · ${(videoAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
         Slider(value = videoAudioVolume, onValueChange = { videoAudioVolume = it }, valueRange = 0f..1f)
+        SectionTitle("BACKGROUND MUSIC")
+        Text("နောက်ခံတေးဂီတသည် ဗီဒီယိုထက်တိုပါက ဗီဒီယိုအဆုံးအထိ အလိုအလျောက်ပြန်ဖွင့်မည်။ ဗီဒီယိုထက်ရှည်ပါက ဗီဒီယိုအဆုံးတွင် ဖြတ်မည်။ ဗီဒီယိုမူရင်းအသံနှင့်အတူ နားထောင်ရန် အပေါ်ရှိ မူရင်းဗီဒီယိုအသံဖွင့်ရန် ခလုတ်ကို ဖွင့်ပါ။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+        Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
-            Text(if (audioUri == null) "Add replacement audio" else "Change replacement audio")
+            Text(if (audioUri == null) "Add background music" else "Change background music")
         }
         if (audioUri != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Replacement audio selected", Modifier.weight(1f), color = Color(0xFF9EA5B6), fontSize = 12.sp)
+            Text("Background music selected", Modifier.weight(1f), color = Color(0xFF9EA5B6), fontSize = 12.sp)
             TextButton(onClick = { audioUri = null }) { Text("Remove") }
         }
         if (audioUri != null) {
-            SettingSwitch("Play added audio", "Mix with video sound when both are enabled", replacementAudioEnabled) { replacementAudioEnabled = it }
-            Text("Added audio volume · ${(replacementAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            SettingSwitch("Play background music", "Mix with original video audio when both are enabled", replacementAudioEnabled) { replacementAudioEnabled = it }
+            Text("Background music volume · ${(replacementAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
             Slider(value = replacementAudioVolume, onValueChange = { replacementAudioVolume = it }, valueRange = 0f..1f)
         }
         Spacer(Modifier.height(12.dp))
