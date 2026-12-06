@@ -779,11 +779,11 @@ private fun EditorScreen() {
         Spacer(Modifier.height(10.dp))
 
         SectionTitle("AUDIO")
-        SettingSwitch("Play original video audio", "Enable to mix it with background music", !muteOriginal) { muteOriginal = !it }
+        SettingSwitch("Play original video audio", "Turn off to remove source sound; generated voice and music remain", !muteOriginal) { muteOriginal = !it }
         Text("Video volume · ${(videoAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
         Slider(value = videoAudioVolume, onValueChange = { videoAudioVolume = it }, valueRange = 0f..1f)
         SectionTitle("BACKGROUND MUSIC")
-        Text("နောက်ခံတေးဂီတသည် ဗီဒီယိုထက်တိုပါက ဗီဒီယိုအဆုံးအထိ အလိုအလျောက်ပြန်ဖွင့်မည်။ ဗီဒီယိုထက်ရှည်ပါက ဗီဒီယိုအဆုံးတွင် ဖြတ်မည်။ ဗီဒီယိုမူရင်းအသံနှင့်အတူ နားထောင်ရန် အပေါ်ရှိ မူရင်းဗီဒီယိုအသံဖွင့်ရန် ခလုတ်ကို ဖွင့်ပါ။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+        Text("Generate voice ဖြင့် ဖန်တီးထားသော subtitle အသံများကို နောက်ခံတေးဂီတနှင့်အတူ ဗီဒီယိုထုတ်ရာတွင် ပေါင်းထည့်ပါမည်။ မူရင်းအသံဖယ်ရန် အပေါ်ရှိ ‘Play original video audio’ ကို ပိတ်ထားပါ။ တေးဂီတသည် ဗီဒီယိုထက်တိုပါက အလိုအလျောက်ပြန်ဖွင့်ပြီး၊ ရှည်ပါက ဗီဒီယိုအဆုံးတွင် ဖြတ်ပါမည်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
         Spacer(Modifier.height(6.dp))
         OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
             Text(if (audioUri == null) "Add background music" else "Change background music")
