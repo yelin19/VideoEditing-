@@ -21,6 +21,8 @@ import android.os.Bundle
 import android.provider.MediaStore
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
+import android.media.MediaExtractor
+import android.media.MediaFormat
 import android.view.LayoutInflater
 import android.view.TextureView
 import android.widget.ImageView
@@ -78,6 +80,7 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.window.Dialog
 import androidx.media3.common.MediaItem
+import androidx.media3.common.MimeTypes
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.Player
 import androidx.media3.common.audio.AudioProcessor
@@ -275,6 +278,10 @@ private fun EditorScreen() {
     var progress by remember { mutableFloatStateOf(0f) }
     var activeTransformer by remember { mutableStateOf<Transformer?>(null) }
     var tempOutput by remember { mutableStateOf<File?>(null) }
+    var extractingAudio by remember { mutableStateOf(false) }
+    var audioExtractionProgress by remember { mutableFloatStateOf(0f) }
+    var activeAudioTransformer by remember { mutableStateOf<Transformer?>(null) }
+    var audioTempOutput by remember { mutableStateOf<File?>(null) }
 
     fun resetEditorAfterExport() {
         videoUri = null
@@ -349,6 +356,69 @@ private fun EditorScreen() {
         audioUri = uri
         if (uri != null) replacementAudioEnabled = true
     }
+    fun extractOriginalAudio() {
+        val source = videoUri
+        if (source == null) { message = "Choose a video first."; return }
+        if (exporting || extractingAudio) return
+        extractingAudio = true
+        audioExtractionProgress = 0f
+        screenScope.launch {
+            val temp = File(context.cacheDir, "audio-${UUID.randomUUID()}.m4a")
+            audioTempOutput = temp
+            runCatching {
+                check(withContext(Dispatchers.IO) { mediaContainsAudioTrack(context, source) }) {
+                    "The selected video does not contain an audio track."
+                }
+                val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(source))
+                    .setRemoveVideo(true)
+                    .build()
+                val composition = Composition.Builder(EditedMediaItemSequence.Builder(audioItem).build()).build()
+                val transformer = Transformer.Builder(context)
+                    .setAudioMimeType(MimeTypes.AUDIO_AAC)
+                    .addListener(object : Transformer.Listener {
+                        override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                            activeAudioTransformer = null
+                            screenScope.launch {
+                                runCatching { withContext(Dispatchers.IO) { saveAudioToMusic(context, temp) } }
+                                    .onSuccess { uri ->
+                                        withContext(Dispatchers.IO) { temp.delete() }
+                                        audioTempOutput = null
+                                        extractingAudio = false
+                                        audioExtractionProgress = 1f
+                                        Toast.makeText(context, "Original audio saved to Music/VideoEditing", Toast.LENGTH_LONG).show()
+                                        message = "Original audio extracted as M4A and saved to Music/VideoEditing.\n$uri"
+                                    }
+                                    .onFailure {
+                                        Log.e("VideoEditing", "Extracted audio could not be saved", it)
+                                        withContext(Dispatchers.IO) { temp.delete() }
+                                        audioTempOutput = null
+                                        extractingAudio = false
+                                        message = "Audio was extracted but could not be saved: ${exportErrorDetail(it)}"
+                                    }
+                            }
+                        }
+
+                        override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                            Log.e("VideoEditing", "Original audio extraction failed with code ${exportException.errorCode}", exportException)
+                            activeAudioTransformer = null
+                            temp.delete()
+                            audioTempOutput = null
+                            extractingAudio = false
+                            message = "Audio extraction failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
+                        }
+                    })
+                    .build()
+                activeAudioTransformer = transformer
+                transformer.start(composition, temp.absolutePath)
+            }.onFailure {
+                audioTempOutput?.delete()
+                audioTempOutput = null
+                activeAudioTransformer = null
+                extractingAudio = false
+                message = "Couldn't extract audio: ${exportErrorDetail(it)}"
+            }
+        }
+    }
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
@@ -360,12 +430,15 @@ private fun EditorScreen() {
         }.onFailure { message = it.message ?: "Could not open this subtitle file." }
     }
 
-    LaunchedEffect(exporting, activeTransformer) {
-        while (isActive && exporting) {
-            val current = activeTransformer
-            if (current != null) {
+    LaunchedEffect(exporting, activeTransformer, extractingAudio, activeAudioTransformer) {
+        while (isActive && (exporting || extractingAudio)) {
+            activeTransformer?.let { current ->
                 val holder = ProgressHolder()
                 if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) progress = holder.progress / 100f
+            }
+            activeAudioTransformer?.let { current ->
+                val holder = ProgressHolder()
+                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) audioExtractionProgress = holder.progress / 100f
             }
             delay(500)
         }
@@ -673,6 +746,21 @@ private fun EditorScreen() {
             Text("Added audio volume · ${(replacementAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
             Slider(value = replacementAudioVolume, onValueChange = { replacementAudioVolume = it }, valueRange = 0f..1f)
         }
+        Spacer(Modifier.height(12.dp))
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
+            SectionTitle("EXTRACT ORIGINAL AUDIO")
+            Text("လက်ရှိရွေးထားသော video ထဲက မူရင်းအသံကို M4A ဖိုင်အဖြစ် Music/VideoEditing ထဲ သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { extractOriginalAudio() },
+                enabled = videoUri != null && !exporting && !extractingAudio,
+                modifier = Modifier.fillMaxWidth().height(46.dp),
+                shape = RoundedCornerShape(14.dp)
+            ) {
+                Text(if (extractingAudio) "Extracting audio… ${(audioExtractionProgress * 100).roundToInt()}%" else "Extract original audio (M4A)")
+            }
+            if (extractingAudio) LinearProgressIndicator(progress = { audioExtractionProgress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
+        }
 
         Spacer(Modifier.height(14.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
@@ -723,7 +811,7 @@ private fun EditorScreen() {
         Spacer(Modifier.height(16.dp))
         val (exportInteraction, exportSnappy) = rememberSnappyButton()
         Button(
-            enabled = videoUri != null && !exporting,
+            enabled = videoUri != null && !exporting && !extractingAudio,
             interactionSource = exportInteraction,
             onClick = {
                 val source = videoUri
@@ -1633,6 +1721,46 @@ private fun exportErrorDetail(error: Throwable): String {
         .distinct()
         .toList()
     return messages.joinToString(" — ").ifBlank { error.javaClass.simpleName }
+}
+
+private fun mediaContainsAudioTrack(context: Context, uri: Uri): Boolean {
+    val extractor = MediaExtractor()
+    return try {
+        extractor.setDataSource(context, uri, null)
+        (0 until extractor.trackCount).any { index ->
+            extractor.getTrackFormat(index).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        }
+    } finally {
+        extractor.release()
+    }
+}
+
+private fun saveAudioToMusic(context: Context, source: File): Uri {
+    require(source.isFile && source.length() > 0L) { "Audio extraction finished without a non-empty M4A file" }
+    val values = ContentValues().apply {
+        put(MediaStore.Audio.Media.DISPLAY_NAME, "VideoEditing-audio-${System.currentTimeMillis()}.m4a")
+        put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
+        put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/VideoEditing")
+        put(MediaStore.Audio.Media.IS_PENDING, 1)
+    }
+    val uri = requireNotNull(context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)) {
+        "MediaStore refused the extracted audio file"
+    }
+    try {
+        val copiedBytes = context.contentResolver.openOutputStream(uri, "w").use { output ->
+            requireNotNull(output) { "Could not open Music output" }.use { stream ->
+                source.inputStream().use { input -> input.copyTo(stream) }
+            }
+        }
+        check(copiedBytes == source.length()) { "Only $copiedBytes of ${source.length()} bytes were copied to Music" }
+        values.clear()
+        values.put(MediaStore.Audio.Media.IS_PENDING, 0)
+        check(context.contentResolver.update(uri, values, null, null) > 0) { "Gallery could not publish the extracted audio" }
+        return uri
+    } catch (error: Throwable) {
+        context.contentResolver.delete(uri, null, null)
+        throw error
+    }
 }
 
 private fun mediaDurationMs(context: Context, uri: Uri): Long {
