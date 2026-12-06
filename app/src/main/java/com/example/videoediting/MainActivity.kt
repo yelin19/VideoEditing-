@@ -97,6 +97,8 @@ import androidx.media3.effect.ScaleAndRotateTransformation
 import androidx.media3.transformer.Composition
 import androidx.media3.transformer.AudioEncoderSettings
 import androidx.media3.transformer.DefaultEncoderFactory
+import androidx.media3.transformer.EncoderSelector
+import com.google.common.collect.ImmutableList
 import androidx.media3.transformer.EditedMediaItem
 import androidx.media3.transformer.EditedMediaItemSequence
 import androidx.media3.transformer.Effects
@@ -542,7 +544,7 @@ private fun EditorScreen() {
             val previewWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             val previewHeight = previewWidth * 16f / 9f
             Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D))) {
-                if (videoUri != null) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
+                if (videoUri != null && !exporting) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
                 if (videoUri == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Movie, null, tint = Color(0xFF73798C), modifier = Modifier.size(36.dp))
                     Spacer(Modifier.height(8.dp)); Text("Your 9:16 video preview", color = Color(0xFFA7ACBC), fontSize = 12.sp)
@@ -879,6 +881,7 @@ private fun EditorScreen() {
                 exporting = true
                 screenScope.launch {
                     runCatching {
+                        delay(600L) // let the preview player release its hardware codec first
                         val subtitleRenderScale = if (previewCanvasWidthPx > 0f) OUTPUT_WIDTH / previewCanvasWidthPx else 2f
                         val subtitleRenderFontPx = with(density) { subtitleFontSp.sp.toPx() } * subtitleRenderScale
                         val temp = File(context.cacheDir, "export-${UUID.randomUUID()}.mp4")
@@ -927,11 +930,17 @@ private fun EditorScreen() {
                             if (audioSequences.isEmpty()) Composition.Builder(videoSequence).build()
                             else Composition.Builder(videoSequence, *audioSequences.toTypedArray()).build()
                         }
-                        val compactEncoderFactory = DefaultEncoderFactory.Builder(context)
-                            .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(OUTPUT_VIDEO_BITRATE).build())
-                            .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(OUTPUT_AUDIO_BITRATE).build())
-                            .build()
-                        val transformer = Transformer.Builder(context).setEncoderFactory(compactEncoderFactory).addListener(object : Transformer.Listener {
+                        fun startExport(useSoftwareEncoder: Boolean) {
+                            val softwareSelector = EncoderSelector { mimeType ->
+                                val all = EncoderSelector.DEFAULT.selectEncoderInfos(mimeType)
+                                val soft = all.filter { it.name.startsWith("c2.android.") || it.name.startsWith("OMX.google.") }
+                                ImmutableList.copyOf(if (soft.isNotEmpty()) soft else all)
+                            }
+                            val encoderBuilder = DefaultEncoderFactory.Builder(context)
+                                .setRequestedVideoEncoderSettings(VideoEncoderSettings.Builder().setBitrate(OUTPUT_VIDEO_BITRATE).build())
+                                .setRequestedAudioEncoderSettings(AudioEncoderSettings.Builder().setBitrate(OUTPUT_AUDIO_BITRATE).build())
+                            if (useSoftwareEncoder) encoderBuilder.setVideoEncoderSelector(softwareSelector)
+                            val transformer = Transformer.Builder(context).setEncoderFactory(encoderBuilder.build()).addListener(object : Transformer.Listener {
                             override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                                 activeTransformer = null
                                 screenScope.launch {
@@ -955,16 +964,31 @@ private fun EditorScreen() {
                                 }
                             }
                             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                                Log.e("VideoEditing", "Export failed with code ${exportException.errorCode}", exportException)
+                                Log.e("VideoEditing", "Export failed with code ${exportException.errorCode} (software=$useSoftwareEncoder)", exportException)
                                 activeTransformer = null
+                                val encoderProblem = exportException.errorCode == ExportException.ERROR_CODE_ENCODER_INIT_FAILED ||
+                                    exportException.errorCode == ExportException.ERROR_CODE_ENCODING_FORMAT_UNSUPPORTED ||
+                                    exportException.errorCode == ExportException.ERROR_CODE_ENCODING_FAILED
+                                if (!useSoftwareEncoder && encoderProblem) {
+                                    // Hardware encoder could not start: retry once with the software H.264 encoder.
+                                    progress = 0f
+                                    runCatching { temp.delete(); startExport(true) }.onFailure {
+                                        exporting = false
+                                        tempOutput = null
+                                        message = "Export failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
+                                    }
+                                    return
+                                }
                                 exporting = false
                                 temp.delete()
                                 tempOutput = null
                                 message = "Export failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
                             }
-                        }).build()
-                        activeTransformer = transformer
-                        transformer.start(composition, temp.absolutePath)
+}).build()
+                            activeTransformer = transformer
+                            transformer.start(composition, temp.absolutePath)
+                        }
+                        startExport(false)
                     }.onFailure {
                         tempOutput?.delete()
                         tempOutput = null
