@@ -411,15 +411,15 @@ private fun EditorScreen() {
                                         audioExtractionProgress = 1f
                                         audioExtractionPart = partCount
                                         val resultText = savedParts.joinToString("\n")
-                                        Toast.makeText(context, "$partCount audio part(s) saved to Music/VideoEditing", Toast.LENGTH_LONG).show()
-                                        message = "Original audio split into $partCount M4A part(s), up to 10 minutes each, and saved to Music/VideoEditing.\n$resultText"
+                                        Toast.makeText(context, "$partCount audio part(s) saved to Documents/yelin/audio", Toast.LENGTH_LONG).show()
+                                        message = "Original audio split into $partCount M4A part(s), up to 10 minutes each, and saved to Documents/yelin/audio.\n$resultText"
                                     }
                                 }.onFailure {
                                     Log.e("VideoEditing", "Audio part ${partIndex + 1} could not be saved", it)
                                     withContext(Dispatchers.IO) { temp.delete() }
                                     audioTempOutput = null
                                     extractingAudio = false
-                                    message = "Audio part ${partIndex + 1}/$partCount could not be saved: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Music/VideoEditing."
+                                    message = "Audio part ${partIndex + 1}/$partCount could not be saved: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Documents/yelin/audio."
                                 }
                             }
                         }
@@ -441,7 +441,7 @@ private fun EditorScreen() {
                 audioTempOutput = null
                 activeAudioTransformer = null
                 extractingAudio = false
-                message = "Couldn't extract audio part ${partIndex + 1}/$partCount: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Music/VideoEditing."
+                message = "Couldn't extract audio part ${partIndex + 1}/$partCount: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Documents/yelin/audio."
             }
         }
 
@@ -797,7 +797,7 @@ private fun EditorScreen() {
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
             SectionTitle("EXTRACT ORIGINAL AUDIO")
-            Text("မူရင်းအသံ ၁၀ မိနစ်ကျော်ပါက ၁၀ မိနစ်စီ M4A ဖိုင်များအဖြစ် ခွဲ၍ Music/VideoEditing ထဲ သိမ်းပါမယ်။ နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text("မူရင်းအသံကို Documents/yelin/audio ထဲမှာ သိမ်းပါမယ်။ ၁၀ မိနစ်ကျော်ရင် ၁၀ မိနစ်စီ ခွဲပြီး နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { extractOriginalAudio() },
@@ -932,8 +932,8 @@ private fun EditorScreen() {
                                             resetEditorAfterExport()
                                             exporting = false
                                             progress = 1f
-                                            Toast.makeText(context, "Export saved to Movies/VideoEditing. Editor reset for a new video.", Toast.LENGTH_LONG).show()
-                                            message = "Video exported successfully to your Gallery.\n$uri\n\nEditor reset. You can start a new video now."
+                                            Toast.makeText(context, "Full video saved to Documents/yelin/video. Editor reset for a new video.", Toast.LENGTH_LONG).show()
+                                            message = "Full video exported as one MP4 and saved to Documents/yelin/video.\n$uri\n\nEditor reset. You can start a new video now."
                                         }
                                         .onFailure {
                                             Log.e("VideoEditing", "Rendered MP4 could not be saved to Gallery", it)
@@ -967,13 +967,13 @@ private fun EditorScreen() {
             modifier = exportSnappy.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
         ) {
             if (exporting) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text("Exporting ${(progress * 100).roundToInt()}%") }
-            else { Text("Export MP4 to Gallery", fontWeight = FontWeight.Bold) }
+            else { Text("Export full MP4 to yelin/video", fontWeight = FontWeight.Bold) }
         }
         if (exporting) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 9.dp), color = Accent)
         Spacer(Modifier.height(18.dp))
         Text("720p · 720 × 1280 · 1.2 Mbps video", color = Color(0xFF858BA0), fontSize = 11.sp)
         Text("About 9–10 MB/min; varies with video and audio.", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Text("Saved to Movies/VideoEditing", color = Color(0xFF858BA0), fontSize = 11.sp)
+        Text("Saved to Documents/yelin/video (full video)", color = Color(0xFF858BA0), fontSize = 11.sp)
         Spacer(Modifier.height(24.dp))
         }
     }
@@ -1742,29 +1742,13 @@ private class GainAudioProcessor(private val gain: Float) : BaseAudioProcessor()
 }
 
 private fun saveToGallery(context: Context, source: File): Uri {
-    require(source.isFile && source.length() > 0L) { "Transformer finished without a non-empty MP4 file" }
-    val name = "VideoEditing-${System.currentTimeMillis()}.mp4"
-    val values = ContentValues().apply {
-        put(MediaStore.Video.Media.DISPLAY_NAME, name)
-        put(MediaStore.Video.Media.MIME_TYPE, "video/mp4")
-        put(MediaStore.Video.Media.RELATIVE_PATH, "Movies/VideoEditing")
-        put(MediaStore.Video.Media.IS_PENDING, 1)
-    }
-    val uri = requireNotNull(context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) { "MediaStore refused the output file" }
-    try {
-        val copiedBytes = context.contentResolver.openOutputStream(uri, "w").use { output ->
-            requireNotNull(output) { "Could not open Gallery output" }.use { stream ->
-                source.inputStream().use { input -> input.copyTo(stream) }
-            }
-        }
-        check(copiedBytes == source.length()) { "Only $copiedBytes of ${source.length()} bytes were copied to Gallery" }
-        values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
-        check(context.contentResolver.update(uri, values, null, null) > 0) { "Gallery could not publish the finished video" }
-        return uri
-    } catch (error: Throwable) {
-        context.contentResolver.delete(uri, null, null)
-        throw error
-    }
+    return saveMediaFileToYelin(
+        context = context,
+        source = source,
+        displayName = "video-${System.currentTimeMillis()}.mp4",
+        mimeType = "video/mp4",
+        relativePath = "Documents/yelin/video"
+    )
 }
 
 private fun exportErrorDetail(error: Throwable): String {
@@ -1788,31 +1772,42 @@ private fun mediaContainsAudioTrack(context: Context, uri: Uri): Boolean {
 }
 
 private fun saveAudioToMusic(context: Context, source: File, batchId: String, partNumber: Int, partCount: Int): Uri {
-    require(source.isFile && source.length() > 0L) { "Audio extraction finished without a non-empty M4A file" }
     val displayName = if (partCount == 1) {
-        "VideoEditing-audio-$batchId.m4a"
+        "audio-$batchId-part-01.m4a"
     } else {
-        "VideoEditing-audio-$batchId-part-${partNumber.toString().padStart(2, '0')}-of-${partCount.toString().padStart(2, '0')}.m4a"
+        "audio-$batchId-part-${partNumber.toString().padStart(2, '0')}-of-${partCount.toString().padStart(2, '0')}.m4a"
     }
+    return saveMediaFileToYelin(context, source, displayName, "audio/mp4", "Documents/yelin/audio")
+}
+
+private fun saveMediaFileToYelin(
+    context: Context,
+    source: File,
+    displayName: String,
+    mimeType: String,
+    relativePath: String
+): Uri {
+    require(source.isFile && source.length() > 0L) { "Export finished without a non-empty media file" }
     val values = ContentValues().apply {
-        put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
-        put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
-        put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/VideoEditing")
-        put(MediaStore.Audio.Media.IS_PENDING, 1)
+        put(MediaStore.MediaColumns.DISPLAY_NAME, displayName)
+        put(MediaStore.MediaColumns.MIME_TYPE, mimeType)
+        put(MediaStore.MediaColumns.RELATIVE_PATH, "$relativePath/")
+        put(MediaStore.MediaColumns.IS_PENDING, 1)
     }
-    val uri = requireNotNull(context.contentResolver.insert(MediaStore.Audio.Media.EXTERNAL_CONTENT_URI, values)) {
-        "MediaStore refused the extracted audio file"
+    val collection = MediaStore.Files.getContentUri("external")
+    val uri = requireNotNull(context.contentResolver.insert(collection, values)) {
+        "MediaStore refused to create Documents/yelin output file"
     }
     try {
         val copiedBytes = context.contentResolver.openOutputStream(uri, "w").use { output ->
-            requireNotNull(output) { "Could not open Music output" }.use { stream ->
+            requireNotNull(output) { "Could not open Documents/yelin output" }.use { stream ->
                 source.inputStream().use { input -> input.copyTo(stream) }
             }
         }
-        check(copiedBytes == source.length()) { "Only $copiedBytes of ${source.length()} bytes were copied to Music" }
+        check(copiedBytes == source.length()) { "Only $copiedBytes of ${source.length()} bytes were copied" }
         values.clear()
-        values.put(MediaStore.Audio.Media.IS_PENDING, 0)
-        check(context.contentResolver.update(uri, values, null, null) > 0) { "Gallery could not publish the extracted audio" }
+        values.put(MediaStore.MediaColumns.IS_PENDING, 0)
+        check(context.contentResolver.update(uri, values, null, null) > 0) { "MediaStore could not publish the finished file" }
         return uri
     } catch (error: Throwable) {
         context.contentResolver.delete(uri, null, null)
