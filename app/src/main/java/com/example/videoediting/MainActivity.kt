@@ -25,6 +25,7 @@ import android.view.LayoutInflater
 import android.view.TextureView
 import android.widget.ImageView
 import android.widget.Toast
+import android.util.Log
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -787,22 +788,40 @@ private fun EditorScreen() {
                                     runCatching { withContext(Dispatchers.IO) { saveToGallery(context, temp) } }
                                         .onSuccess { uri ->
                                             withContext(Dispatchers.IO) { temp.delete() }
+                                            tempOutput = null
                                             resetEditorAfterExport()
                                             exporting = false
                                             progress = 1f
                                             Toast.makeText(context, "Export saved to Movies/VideoEditing. Editor reset for a new video.", Toast.LENGTH_LONG).show()
                                             message = "Video exported successfully to your Gallery.\n$uri\n\nEditor reset. You can start a new video now."
                                         }
-                                        .onFailure { withContext(Dispatchers.IO) { temp.delete() }; exporting = false; message = "The render finished, but the MP4 could not be saved to Gallery: ${it.message}" }
+                                        .onFailure {
+                                            Log.e("VideoEditing", "Rendered MP4 could not be saved to Gallery", it)
+                                            withContext(Dispatchers.IO) { temp.delete() }
+                                            tempOutput = null
+                                            exporting = false
+                                            message = "The render finished, but the MP4 could not be saved to Gallery: ${exportErrorDetail(it)}"
+                                        }
                                 }
                             }
                             override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                                activeTransformer = null; exporting = false; temp.delete(); message = "Export failed: ${exportException.message ?: "unsupported video format or effect"}"
+                                Log.e("VideoEditing", "Export failed with code ${exportException.errorCode}", exportException)
+                                activeTransformer = null
+                                exporting = false
+                                temp.delete()
+                                tempOutput = null
+                                message = "Export failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
                             }
                         }).build()
                         activeTransformer = transformer
                         transformer.start(composition, temp.absolutePath)
-                    }.onFailure { exporting = false; activeTransformer = null; message = "Couldn't start export: ${it.message}" }
+                    }.onFailure {
+                        tempOutput?.delete()
+                        tempOutput = null
+                        exporting = false
+                        activeTransformer = null
+                        message = "Couldn't start export: ${exportErrorDetail(it)}"
+                    }
                 }
             },
             modifier = exportSnappy.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
@@ -1446,20 +1465,36 @@ private fun makeWarmOverlay(intensity: Float): Bitmap {
     return bitmap
 }
 
+private fun decodeLogoForExport(file: File, maxWidth: Float, maxHeight: Float): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+    val widthLimit = maxWidth.toInt().coerceAtLeast(1)
+    val heightLimit = maxHeight.toInt().coerceAtLeast(1)
+    val largestRequiredSample = maxOf(bounds.outWidth / widthLimit, bounds.outHeight / heightLimit).coerceAtLeast(1)
+    var sampleSize = 1
+    while (sampleSize <= largestRequiredSample / 2) sampleSize *= 2
+    return BitmapFactory.decodeFile(file.absolutePath, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+}
+
 private fun makeLogoOverlay(file: File, position: LogoPosition, scale: Float): Bitmap {
     val output = Bitmap.createBitmap(OUTPUT_WIDTH, OUTPUT_HEIGHT, Bitmap.Config.ARGB_8888)
     val canvas = Canvas(output)
-    val source = BitmapFactory.decodeFile(file.absolutePath) ?: return output
     val maxWidth = OUTPUT_WIDTH * .22f * scale.coerceIn(.4f, 2.2f)
     val maxHeight = OUTPUT_HEIGHT * .12f * scale.coerceIn(.4f, 2.2f)
-    val factor = minOf(maxWidth / source.width, maxHeight / source.height, 1f)
-    val width = source.width * factor; val height = source.height * factor
-    val centerX = snapLegacyLogoEdge(position.x, width / (2f * OUTPUT_WIDTH))
-    val centerY = snapLegacyLogoEdge(position.y, height / (2f * OUTPUT_HEIGHT))
-    val left = centerX * OUTPUT_WIDTH - width / 2f
-    val top = centerY * OUTPUT_HEIGHT - height / 2f
-    canvas.drawBitmap(source, null, RectF(left, top, left + width, top + height), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
-    source.recycle()
+    val source = decodeLogoForExport(file, maxWidth, maxHeight) ?: return output
+    try {
+        val factor = minOf(maxWidth / source.width, maxHeight / source.height, 1f)
+        val width = source.width * factor; val height = source.height * factor
+        val centerX = snapLegacyLogoEdge(position.x, width / (2f * OUTPUT_WIDTH))
+        val centerY = snapLegacyLogoEdge(position.y, height / (2f * OUTPUT_HEIGHT))
+        val left = centerX * OUTPUT_WIDTH - width / 2f
+        val top = centerY * OUTPUT_HEIGHT - height / 2f
+        canvas.drawBitmap(source, null, RectF(left, top, left + width, top + height), Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG))
+    } finally {
+        source.recycle()
+    }
     return output
 }
 
@@ -1567,6 +1602,7 @@ private class GainAudioProcessor(private val gain: Float) : BaseAudioProcessor()
 }
 
 private fun saveToGallery(context: Context, source: File): Uri {
+    require(source.isFile && source.length() > 0L) { "Transformer finished without a non-empty MP4 file" }
     val name = "VideoEditing-${System.currentTimeMillis()}.mp4"
     val values = ContentValues().apply {
         put(MediaStore.Video.Media.DISPLAY_NAME, name)
@@ -1576,14 +1612,27 @@ private fun saveToGallery(context: Context, source: File): Uri {
     }
     val uri = requireNotNull(context.contentResolver.insert(MediaStore.Video.Media.EXTERNAL_CONTENT_URI, values)) { "MediaStore refused the output file" }
     try {
-        context.contentResolver.openOutputStream(uri, "w").use { output -> requireNotNull(output) { "Could not open Gallery output" }.use { source.inputStream().use { input -> input.copyTo(output) } } }
+        val copiedBytes = context.contentResolver.openOutputStream(uri, "w").use { output ->
+            requireNotNull(output) { "Could not open Gallery output" }.use { stream ->
+                source.inputStream().use { input -> input.copyTo(stream) }
+            }
+        }
+        check(copiedBytes == source.length()) { "Only $copiedBytes of ${source.length()} bytes were copied to Gallery" }
         values.clear(); values.put(MediaStore.Video.Media.IS_PENDING, 0)
-        context.contentResolver.update(uri, values, null, null)
+        check(context.contentResolver.update(uri, values, null, null) > 0) { "Gallery could not publish the finished video" }
         return uri
     } catch (error: Throwable) {
         context.contentResolver.delete(uri, null, null)
         throw error
     }
+}
+
+private fun exportErrorDetail(error: Throwable): String {
+    val messages = generateSequence(error) { it.cause }
+        .mapNotNull { it.message?.takeIf(String::isNotBlank) }
+        .distinct()
+        .toList()
+    return messages.joinToString(" — ").ifBlank { error.javaClass.simpleName }
 }
 
 private fun mediaDurationMs(context: Context, uri: Uri): Long {
