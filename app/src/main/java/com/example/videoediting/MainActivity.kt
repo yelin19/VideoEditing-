@@ -128,6 +128,7 @@ private const val OUTPUT_WIDTH = 720
 private const val OUTPUT_HEIGHT = 1280
 private const val OUTPUT_VIDEO_BITRATE = 1_200_000
 private const val OUTPUT_AUDIO_BITRATE = 96_000
+private const val AUDIO_PART_DURATION_MS = 10 * 60 * 1000L
 private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ရဲ့ audio ကို အကြိမ်ကြိမ်နားထောင်ပြီး မူရင်းစကားပြောကိုသာ တိတိကျကျ transcription ပြုလုပ်ပေးပါ။ Video ထဲက လှုပ်ရှားမှု၊ action၊ scene description များကို မယူပါနှင့်၊ မရေးပါနှင့်။ မကြားရတာကို မခန့်မှန်းပါနှင့်။ မူရင်း dialogue ကို ဘာသာမပြန်ပါနှင့်။
 
 APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script ပဲ ထုတ်ပေးပါ။
@@ -282,6 +283,8 @@ private fun EditorScreen() {
     var audioExtractionProgress by remember { mutableFloatStateOf(0f) }
     var activeAudioTransformer by remember { mutableStateOf<Transformer?>(null) }
     var audioTempOutput by remember { mutableStateOf<File?>(null) }
+    var audioExtractionPart by remember { mutableIntStateOf(0) }
+    var audioExtractionPartCount by remember { mutableIntStateOf(0) }
 
     fun resetEditorAfterExport() {
         videoUri = null
@@ -362,14 +365,28 @@ private fun EditorScreen() {
         if (exporting || extractingAudio) return
         extractingAudio = true
         audioExtractionProgress = 0f
-        screenScope.launch {
-            val temp = File(context.cacheDir, "audio-${UUID.randomUUID()}.m4a")
+        audioExtractionPart = 0
+        audioExtractionPartCount = 0
+        val batchId = UUID.randomUUID().toString().take(8)
+        val savedParts = mutableListOf<String>()
+
+        fun startAudioPart(partIndex: Int, durationMs: Long, partCount: Int) {
+            val startMs = partIndex * AUDIO_PART_DURATION_MS
+            val endMs = minOf(startMs + AUDIO_PART_DURATION_MS, durationMs)
+            val temp = File(context.cacheDir, "audio-$batchId-part-${partIndex + 1}.m4a")
             audioTempOutput = temp
+            audioExtractionPart = partIndex + 1
             runCatching {
-                check(withContext(Dispatchers.IO) { mediaContainsAudioTrack(context, source) }) {
-                    "The selected video does not contain an audio track."
-                }
-                val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(source))
+                val clippedMedia = MediaItem.Builder()
+                    .setUri(source)
+                    .setClippingConfiguration(
+                        MediaItem.ClippingConfiguration.Builder()
+                            .setStartPositionMs(startMs)
+                            .setEndPositionMs(endMs)
+                            .build()
+                    )
+                    .build()
+                val audioItem = EditedMediaItem.Builder(clippedMedia)
                     .setRemoveVideo(true)
                     .build()
                 val composition = Composition.Builder(EditedMediaItemSequence.Builder(audioItem).build()).build()
@@ -379,37 +396,65 @@ private fun EditorScreen() {
                         override fun onCompleted(composition: Composition, exportResult: ExportResult) {
                             activeAudioTransformer = null
                             screenScope.launch {
-                                runCatching { withContext(Dispatchers.IO) { saveAudioToMusic(context, temp) } }
-                                    .onSuccess { uri ->
-                                        withContext(Dispatchers.IO) { temp.delete() }
-                                        audioTempOutput = null
+                                runCatching {
+                                    withContext(Dispatchers.IO) {
+                                        saveAudioToMusic(context, temp, batchId, partIndex + 1, partCount)
+                                    }
+                                }.onSuccess { uri ->
+                                    withContext(Dispatchers.IO) { temp.delete() }
+                                    savedParts += uri.toString()
+                                    audioTempOutput = null
+                                    if (partIndex + 1 < partCount) {
+                                        startAudioPart(partIndex + 1, durationMs, partCount)
+                                    } else {
                                         extractingAudio = false
                                         audioExtractionProgress = 1f
-                                        Toast.makeText(context, "Original audio saved to Music/VideoEditing", Toast.LENGTH_LONG).show()
-                                        message = "Original audio extracted as M4A and saved to Music/VideoEditing.\n$uri"
+                                        audioExtractionPart = partCount
+                                        val resultText = savedParts.joinToString("\n")
+                                        Toast.makeText(context, "$partCount audio part(s) saved to Music/VideoEditing", Toast.LENGTH_LONG).show()
+                                        message = "Original audio split into $partCount M4A part(s), up to 10 minutes each, and saved to Music/VideoEditing.\n$resultText"
                                     }
-                                    .onFailure {
-                                        Log.e("VideoEditing", "Extracted audio could not be saved", it)
-                                        withContext(Dispatchers.IO) { temp.delete() }
-                                        audioTempOutput = null
-                                        extractingAudio = false
-                                        message = "Audio was extracted but could not be saved: ${exportErrorDetail(it)}"
-                                    }
+                                }.onFailure {
+                                    Log.e("VideoEditing", "Audio part ${partIndex + 1} could not be saved", it)
+                                    withContext(Dispatchers.IO) { temp.delete() }
+                                    audioTempOutput = null
+                                    extractingAudio = false
+                                    message = "Audio part ${partIndex + 1}/$partCount could not be saved: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Music/VideoEditing."
+                                }
                             }
                         }
 
                         override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                            Log.e("VideoEditing", "Original audio extraction failed with code ${exportException.errorCode}", exportException)
+                            Log.e("VideoEditing", "Audio part ${partIndex + 1} extraction failed with code ${exportException.errorCode}", exportException)
                             activeAudioTransformer = null
                             temp.delete()
                             audioTempOutput = null
                             extractingAudio = false
-                            message = "Audio extraction failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
+                            message = "Audio part ${partIndex + 1}/$partCount extraction failed (code ${exportException.errorCode}): ${exportErrorDetail(exportException)}"
                         }
                     })
                     .build()
                 activeAudioTransformer = transformer
                 transformer.start(composition, temp.absolutePath)
+            }.onFailure {
+                temp.delete()
+                audioTempOutput = null
+                activeAudioTransformer = null
+                extractingAudio = false
+                message = "Couldn't extract audio part ${partIndex + 1}/$partCount: ${exportErrorDetail(it)}. ${savedParts.size} earlier part(s), if any, remain saved in Music/VideoEditing."
+            }
+        }
+
+        screenScope.launch {
+            runCatching {
+                check(withContext(Dispatchers.IO) { mediaContainsAudioTrack(context, source) }) {
+                    "The selected video does not contain an audio track."
+                }
+                val durationMs = withContext(Dispatchers.IO) { mediaDurationMs(context, source) }
+                check(durationMs > 0L) { "Could not determine the selected video's duration." }
+                val partCount = ((durationMs + AUDIO_PART_DURATION_MS - 1L) / AUDIO_PART_DURATION_MS).toInt()
+                audioExtractionPartCount = partCount
+                startAudioPart(0, durationMs, partCount)
             }.onFailure {
                 audioTempOutput?.delete()
                 audioTempOutput = null
@@ -438,7 +483,10 @@ private fun EditorScreen() {
             }
             activeAudioTransformer?.let { current ->
                 val holder = ProgressHolder()
-                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) audioExtractionProgress = holder.progress / 100f
+                if (current.getProgress(holder) == Transformer.PROGRESS_STATE_AVAILABLE) {
+                    val totalParts = audioExtractionPartCount.coerceAtLeast(1)
+                    audioExtractionProgress = ((audioExtractionPart - 1).coerceAtLeast(0) + holder.progress / 100f) / totalParts
+                }
             }
             delay(500)
         }
@@ -749,7 +797,7 @@ private fun EditorScreen() {
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
             SectionTitle("EXTRACT ORIGINAL AUDIO")
-            Text("လက်ရှိရွေးထားသော video ထဲက မူရင်းအသံကို M4A ဖိုင်အဖြစ် Music/VideoEditing ထဲ သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text("မူရင်းအသံ ၁၀ မိနစ်ကျော်ပါက ၁၀ မိနစ်စီ M4A ဖိုင်များအဖြစ် ခွဲ၍ Music/VideoEditing ထဲ သိမ်းပါမယ်။ နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { extractOriginalAudio() },
@@ -757,7 +805,11 @@ private fun EditorScreen() {
                 modifier = Modifier.fillMaxWidth().height(46.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
-                Text(if (extractingAudio) "Extracting audio… ${(audioExtractionProgress * 100).roundToInt()}%" else "Extract original audio (M4A)")
+                Text(
+                    if (!extractingAudio) "Extract original audio (M4A)"
+                    else if (audioExtractionPartCount == 0) "Preparing audio parts…"
+                    else "Extracting part $audioExtractionPart/$audioExtractionPartCount · ${(audioExtractionProgress * 100).roundToInt()}%"
+                )
             }
             if (extractingAudio) LinearProgressIndicator(progress = { audioExtractionProgress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
         }
@@ -1735,10 +1787,15 @@ private fun mediaContainsAudioTrack(context: Context, uri: Uri): Boolean {
     }
 }
 
-private fun saveAudioToMusic(context: Context, source: File): Uri {
+private fun saveAudioToMusic(context: Context, source: File, batchId: String, partNumber: Int, partCount: Int): Uri {
     require(source.isFile && source.length() > 0L) { "Audio extraction finished without a non-empty M4A file" }
+    val displayName = if (partCount == 1) {
+        "VideoEditing-audio-$batchId.m4a"
+    } else {
+        "VideoEditing-audio-$batchId-part-${partNumber.toString().padStart(2, '0')}-of-${partCount.toString().padStart(2, '0')}.m4a"
+    }
     val values = ContentValues().apply {
-        put(MediaStore.Audio.Media.DISPLAY_NAME, "VideoEditing-audio-${System.currentTimeMillis()}.m4a")
+        put(MediaStore.Audio.Media.DISPLAY_NAME, displayName)
         put(MediaStore.Audio.Media.MIME_TYPE, "audio/mp4")
         put(MediaStore.Audio.Media.RELATIVE_PATH, "Music/VideoEditing")
         put(MediaStore.Audio.Media.IS_PENDING, 1)
