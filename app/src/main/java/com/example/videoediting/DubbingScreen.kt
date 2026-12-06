@@ -196,6 +196,10 @@ internal fun DubbingScreen(
     }
     val speakerVoices = remember {
         mutableStateMapOf<SpeakerType, String>().apply {
+            put(SpeakerType.LEAD_MALE, "ko-banyar")
+            put(SpeakerType.SUPPORTING_MALE, "htet-myat")
+            put(SpeakerType.LEAD_FEMALE, "thazin")
+            put(SpeakerType.SUPPORTING_FEMALE, "shoon")
             put(SpeakerType.MAN, "ko-banyar")
             put(SpeakerType.WOMAN, "thazin")
             put(SpeakerType.CHILD, "shoon")
@@ -507,7 +511,11 @@ internal fun DubbingScreen(
 
     fun generateAllOfflineVoices() {
         if (cues.isEmpty()) return
-        val orderedIndices = listOf(SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY, SpeakerType.UNKNOWN)
+        val orderedIndices = listOf(
+            SpeakerType.LEAD_MALE, SpeakerType.SUPPORTING_MALE,
+            SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE,
+            SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY, SpeakerType.UNKNOWN
+        )
             .flatMap { speaker -> cues.indices.filter { cues[it].speaker == speaker } }
         val indices = orderedIndices.ifEmpty { cues.indices.toList() }
         val requestedVoices = indices.associateWith { index ->
@@ -1954,9 +1962,19 @@ private fun SpeakerVoiceAssignments(
     onSpeakerVoiceChange: (SpeakerType, String) -> Unit,
     onDownloadVoice: (String) -> Unit
 ) {
-    val speakers = listOf(SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY)
+    val speakers = listOf(
+        SpeakerType.LEAD_MALE, SpeakerType.SUPPORTING_MALE,
+        SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE,
+        SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY
+    )
+    val displayLabels = mapOf(
+        SpeakerType.LEAD_MALE to "Lead male / မင်းသား",
+        SpeakerType.SUPPORTING_MALE to "Supporting male / အမျိုးသားဇာတ်ရံ",
+        SpeakerType.LEAD_FEMALE to "Lead female / မင်းသမီး",
+        SpeakerType.SUPPORTING_FEMALE to "Supporting female / အမျိုးသမီးဇာတ်ရံ"
+    )
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Text("Voice assignment · All Generate order: Man → Woman → Child → Elderly", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+        Text("Voice assignment · lead and supporting roles are separate", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
         speakers.forEach { speaker ->
             var expanded by remember { mutableStateOf(false) }
             val count = cues.count { it.speaker == speaker }
@@ -1967,7 +1985,7 @@ private fun SpeakerVoiceAssignments(
                     modifier = Modifier.fillMaxWidth().height(38.dp),
                     shape = RoundedCornerShape(9.dp)
                 ) {
-                    Text("${speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Text("${displayLabels[speaker] ?: speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     when {
                         installedVoices[selected] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
                         downloadingVoices[selected] != null -> Text("${((downloadingVoices[selected] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)

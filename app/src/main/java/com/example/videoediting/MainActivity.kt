@@ -142,8 +142,13 @@ Format ကို အတိအကျလိုက်နာပါ။ စက္က�
 [MM:SS.mmm - MM:SS.mmm] Speaker: Original dialogue
 ဥပမာ— [00:01.250 - 00:02.840] Child: Let me go.
 
-Speaker label ကို အောက်ပါ ၄ မျိုးထဲမှသာ သုံးပါ— Man, Woman, Child, Elderly
-ဇာတ်ကောင်ခွဲခြားရန်—အဓိကဇာတ်လိုက်မင်းသား၏ အသံကို အမျိုးသားအသံဟု ကြားရလျှင် `Man` ဟုရေးပါ။ ဇာတ်ရံတစ်ဦးချင်းစီ၏ စကားကိုလည်း သီးခြား cue ခွဲပြီး၊ ဇာတ်ရံ၏ ကိုယ်ပိုင်အသံအရ Man/Woman/Child/Elderly ကို ရွေးပါ။ ဇာတ်လိုက်မင်းသားနှင့် ဇာတ်ရံများကို အားလုံး `Man` ဟု အတူတူမသတ်မှတ်ပါနှင့်။ ဇာတ်ကောင်တစ်ဦးတည်းက ထပ်ပြောသည့်အခါတိုင်း သူ့အသံနှင့် ကိုက်ညီသော label ကို တစ်သမတ်တည်းသုံးပါ။
+Speaker label ကို APK က လက်ခံသော အောက်ပါ label များထဲမှသာ သုံးပါ—LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly။
+ဇာတ်ကောင်/voice group ခွဲခြားရန်—မင်းသားကို `LeadMan`, မင်းသမီးကို `LeadWoman`, အမျိုးသားဇာတ်ရံအားလုံးကို `SupportingMan`, အမျိုးသမီးဇာတ်ရံအားလုံးကို `SupportingWoman` ဟု သတ်မှတ်ပါ။ ဇာတ်လိုက်နှင့် ဇာတ်ရံကို `Man`/`Woman` တစ်မျိုးတည်းအဖြစ် မပေါင်းပါနှင့်။ ဇာတ်ကောင်အုပ်စုကို dialogue ၏အကြောင်းအရာနှင့် အသံဆက်စပ်မှုအပေါ်သာ အခြေခံ၍ တစ်သမတ်တည်းသတ်မှတ်ပါ။ Visual၊ action၊ scene description များကို မသုံးပါနှင့်။ ဇာတ်ကောင်အုပ်စုကို မသေချာလျှင် အသံအရ Man/Woman/Child/Elderly ကို သုံးပါ။
+ဥပမာ—
+[00:01.250 - 00:02.840] LeadMan: မင်းသား၏ မူရင်းစကား
+[00:02.900 - 00:04.100] SupportingMan: အမျိုးသားဇာတ်ရံ၏ မူရင်းစကား
+[00:04.150 - 00:05.500] LeadWoman: မင်းသမီး၏ မူရင်းစကား
+[00:05.600 - 00:06.900] SupportingWoman: အမျိုးသမီးဇာတ်ရံ၏ မူရင်းစကား
 အရေးကြီးသည်—အသက်ကို မကြည့်မီ အသံအရ ကျား/မ ကို အရင်ဆုံးခွဲပါ။ အသက်ကြီးသော်လည်း ယောက်ျားအသံဖြစ်လျှင် Man၊ မိန်းမအသံဖြစ်လျှင် Woman ဟုရေးပါ။ အသံအရ ကျား/မ မခွဲနိုင်မှသာ Elderly ကို fallback အဖြစ်သုံးပါ။
 မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေးမ → Child, ယောက်ကျားလေး → Man, ကျား → Man, မ → Woman, အဘိုး → Man, အဘွား → Woman
 
@@ -161,10 +166,10 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 
 အဓိကလိုက်နာရန်—
 1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS.mmm - MM:SS.mmm] format နှင့် millisecond များကို အတိအကျထိန်းသိမ်းပါ။
-2. Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။ အသက်ကြီးသည်ဟုသာ မြင်ရသောကြောင့် Man/Woman ကို Elderly သို့ မပြောင်းပါနှင့်။
+2. LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။ Role-specific label များကိုလည်း မူရင်းအတိုင်း ထိန်းသိမ်းပါ။
 3. မြန်မာ speaker label ပါလာလျှင် APK mapping ကို ထိန်းသိမ်းပါ— ကလေးမ → Child, ယောက်ကျားလေး/ကျား/အဘိုး → Man, မ/အဘွား → Woman။ ကျား/မ မသိနိုင်သည့် source label `Elderly` ဖြစ်လျှင် `Elderly` အတိုင်းထားပါ။
-4. Man, Woman, Child, Elderly dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
-5. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
+4. Speaker label မည်သို့ပင်ဖြစ်စေ dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
+5. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `LeadMan`, `LeadWoman`, `SupportingMan`, `SupportingWoman`, `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
 5. ဘာသာပြန်စာသားကို သဘာဝကျပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ မလိုအပ်သော စကားလုံးအပိုများ မထည့်ပါနှင့်။ သတ်မှတ် subtitle အချိန်ထက် အသံရှည်လာပါက စာသားကို အတင်းမဖြတ်ဘဲ မူရင်း speed အတိုင်း အဆုံးထိဖတ်နိုင်ရမည်။
 6. Timestamp ထပ်နေသော dialogue များကို မဖျက်ပါနှင့်။ စာကြောင်းအားလုံးကို မူရင်းအစီအစဉ်အတိုင်း ထားပါ။
 7. Subtitle အချိန်ကျော်လွန်သွားလျှင်လည်း ဘာသာပြန်စာသားကို မဖြတ်ပါနှင့်၊ အသံ speed မမြှင့်ပါနှင့်။ မူရင်းအမြန်နှုန်းအတိုင်း အဆုံးထိဖတ်ပါမည်။
@@ -173,11 +178,15 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 ထုတ်ပေးရမည့် format—
 [00:00 - 00:01] Child: မြန်မာဘာသာပြန်စာသား
 [00:01 - 00:02] Man: မြန်မာဘာသာပြန်စာသား
+[00:02 - 00:03] LeadMan: မြန်မာဘာသာပြန်စာသား
+[00:03 - 00:04] SupportingMan: မြန်မာဘာသာပြန်စာသား
 [00:02 - 00:05] Woman: မြန်မာဘာသာပြန်စာသား
 [00:05 - 00:07] Elderly: မြန်မာဘာသာပြန်စာသား"""
 private data class BlurRect(val x: Float = .22f, val y: Float = .70f, val w: Float = .56f, val h: Float = .11f)
 private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
 internal enum class SpeakerType(val label: String) {
+    LEAD_MALE("LeadMan"), LEAD_FEMALE("LeadWoman"),
+    SUPPORTING_MALE("SupportingMan"), SUPPORTING_FEMALE("SupportingWoman"),
     MAN("Man"), WOMAN("Woman"), CHILD("Child"), ELDERLY("Elderly"), UNKNOWN("Unknown")
 }
 internal data class SubtitleCue(
@@ -2362,6 +2371,10 @@ private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
     val normalized = originalLabel.lowercase()
         .replace(Regex("[^a-z\\u00C0-\\uFFFF]"), "")
     val speaker = when (normalized) {
+        "leadman", "protagonistman" -> SpeakerType.LEAD_MALE
+        "leadwoman", "protagonistwoman" -> SpeakerType.LEAD_FEMALE
+        "supportingman", "supportman", "sidecharacterman" -> SpeakerType.SUPPORTING_MALE
+        "supportingwoman", "supportwoman", "sidecharacterwoman" -> SpeakerType.SUPPORTING_FEMALE
         "man", "male", "boy", "oldman", "grandpa", "အဘိုး", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
         "woman", "female", "girl", "oldwoman", "grandma", "granny", "အဘွား", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
         "child", "kid", "ကလေး" -> SpeakerType.CHILD
