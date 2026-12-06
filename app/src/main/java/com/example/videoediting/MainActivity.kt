@@ -22,6 +22,7 @@ import android.provider.MediaStore
 import android.media.MediaMetadataRetriever
 import android.media.MediaPlayer
 import android.media.MediaExtractor
+import android.media.MediaCodec
 import android.media.MediaFormat
 import android.view.LayoutInflater
 import android.view.TextureView
@@ -89,6 +90,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.effect.BitmapOverlay
 import androidx.media3.effect.Crop
 import androidx.media3.effect.OverlayEffect
+import androidx.media3.effect.TextureOverlay
 import androidx.media3.effect.OverlaySettings
 import androidx.media3.effect.Presentation
 import androidx.media3.effect.ScaleAndRotateTransformation
@@ -108,6 +110,8 @@ import androidx.media3.ui.PlayerView
 import androidx.media3.ui.AspectRatioFrameLayout
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteOrder
 import java.nio.ByteBuffer
 import java.util.UUID
 import kotlin.math.abs
@@ -884,14 +888,17 @@ private fun EditorScreen() {
                                 add(ScaleAndRotateTransformation.Builder().setScale(if (mirror) -zoom else zoom, zoom).build())
                                 add(Crop(-1f / zoom, 1f / zoom, -1f / zoom, 1f / zoom))
                                 add(Presentation.createForWidthAndHeight(OUTPUT_WIDTH, OUTPUT_HEIGHT, Presentation.LAYOUT_SCALE_TO_FIT))
-                                if (warmEnabled && warmAmount > 0f) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeWarmOverlay(warmAmount), fullFrameOverlaySettings()))))
-                                if (blurEnabled) add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBlurCoverOverlay(blurRect, blurStrength), fullFrameOverlaySettings()))))
-                                activeLogo?.takeIf { it.isFile }?.let { add(OverlayEffect(listOf(createLogoOverlay(it, logoPosition, logoScale)))) }
-                                if (scrollingCaption.isNotBlank()) add(OverlayEffect(listOf(ScrollingCaptionOverlay(scrollingCaption))))
-                                if (subtitleCues.isNotEmpty()) add(OverlayEffect(listOf(TimedSubtitleOverlay(
+                                // One OverlayEffect for all overlays: a single GL pass instead of up to 6.
+                                val overlays = mutableListOf<TextureOverlay>()
+                                if (warmEnabled && warmAmount > 0f) overlays += BitmapOverlay.createStaticBitmapOverlay(makeWarmOverlay(warmAmount), fullFrameOverlaySettings())
+                                if (blurEnabled) overlays += BitmapOverlay.createStaticBitmapOverlay(makeBlurCoverOverlay(blurRect, blurStrength), fullFrameOverlaySettings())
+                                activeLogo?.takeIf { it.isFile }?.let { overlays += createLogoOverlay(it, logoPosition, logoScale) }
+                                if (scrollingCaption.isNotBlank()) overlays += ScrollingCaptionOverlay(scrollingCaption)
+                                if (subtitleCues.isNotEmpty()) overlays += TimedSubtitleOverlay(
                                     subtitleCues, subtitleOffsetMs.toLong(), subtitleRenderFontPx, subtitleColorHex, subtitlePositionX, subtitlePositionY
-                                ))))
-                                add(OverlayEffect(listOf(BitmapOverlay.createStaticBitmapOverlay(makeBorderOverlay(borderColorHex), fullFrameOverlaySettings()))))
+                                )
+                                overlays += BitmapOverlay.createStaticBitmapOverlay(makeBorderOverlay(borderColorHex), fullFrameOverlaySettings())
+                                add(OverlayEffect(overlays))
                             }
                             val videoEdited = EditedMediaItem.Builder(MediaItem.fromUri(source))
                                 .setRemoveAudio(muteOriginal)
@@ -1938,39 +1945,189 @@ private fun buildRecordedVoiceSequences(
     val validTracks = voiceTracks.filter { (index, path) -> index in cues.indices && File(path).isFile && File(path).length() > 0L }
     if (validTracks.isEmpty()) return emptyList()
     val totalDurationMs = (if (videoDurationMs > 0L) videoDurationMs else cues.maxOfOrNull { it.endMs } ?: 0L).coerceAtLeast(1L)
-    // Keep one sequence per subtitle. Composition mixes these parallel audio
-    // sequences, so overlapping cues remain audible at the same time.
-    return validTracks.mapNotNull { (index, trackPath) ->
+    // Mix every voice into ONE wav and export it as ONE audio sequence.
+    // (One sequence per subtitle opened a decoder + a video-long silence file per voice
+    // and crashed the app when there were many voices.)
+    val clips = validTracks.mapNotNull { (index, trackPath) ->
         val cue = cues[index]
         val timingOffset = voiceOffsets[index] ?: 0L
         val startMs = (cue.startMs + timingOffset).coerceIn(0L, totalDurationMs)
-        val defaultDuration = (cue.endMs - cue.startMs).coerceAtLeast(1L)
-        val voiceDuration = (voiceTrimDurations[index] ?: defaultDuration).coerceAtLeast(1L)
-        val endMs = (startMs + voiceDuration).coerceIn(startMs, totalDurationMs)
-        val slotMs = endMs - startMs
-        if (slotMs <= 0L) return@mapNotNull null
+        if (startMs >= totalDurationMs) return@mapNotNull null
         val voiceFile = File(trackPath)
         val recordedDurationMs = mediaDurationMs(context, Uri.fromFile(voiceFile))
         val trimStartMs = (voiceTrimStarts[index] ?: 0L).coerceIn(0L, (recordedDurationMs - 1L).coerceAtLeast(0L))
-        val availableMs = if (recordedDurationMs > 0L) (recordedDurationMs - trimStartMs).coerceAtLeast(1L) else slotMs
-        // Do not force speech into the subtitle interval. Keep its natural
-        // duration; only the video's own end can stop an overflowing clip.
-        val voiceDurationMs = availableMs
-        val builder = EditedMediaItemSequence.Builder()
-        if (startMs > 0L) {
-            val silence = createSilenceWav(context, startMs)
-            builder.addItem(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).setRemoveVideo(true).build())
+        val defaultDuration = (cue.endMs - cue.startMs).coerceAtLeast(1L)
+        val trimmedDuration = voiceTrimDurations[index]
+        // Natural duration is kept; only the video end (or an explicit trim) stops a clip.
+        val availableMs = if (recordedDurationMs > 0L) (recordedDurationMs - trimStartMs).coerceAtLeast(1L) else (trimmedDuration ?: defaultDuration)
+        VoiceClip(voiceFile, startMs, trimStartMs, availableMs)
+    }
+    if (clips.isEmpty()) return emptyList()
+    val mixFile = mixVoiceClipsToWav(context, clips, totalDurationMs) ?: return emptyList()
+    val item = EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(mixFile))).setRemoveVideo(true).build()
+    return listOf(EditedMediaItemSequence.Builder(item).build())
+}
+
+private class VoiceClip(val file: File, val startMs: Long, val trimStartMs: Long, val durationMs: Long)
+private class PcmClip(val samples: ShortArray, val sampleRate: Int)
+private const val MIX_SAMPLE_RATE = 44_100
+
+private fun mixVoiceClipsToWav(context: Context, clips: List<VoiceClip>, totalDurationMs: Long): File? {
+    val totalSamples = (totalDurationMs * MIX_SAMPLE_RATE / 1_000L).coerceIn(1L, Int.MAX_VALUE.toLong() - 1024L).toInt()
+    val directory = File(context.cacheDir, "subtitle-voice-mix").apply { mkdirs() }
+    directory.listFiles()?.forEach { it.delete() }
+    val mix = ShortArray(totalSamples)
+    var mixed = 0
+    for (clip in clips) {
+        val pcm = runCatching { decodeVoiceToMonoPcm(clip.file) }.getOrNull() ?: continue
+        if (pcm.sampleRate <= 0 || pcm.samples.isEmpty()) continue
+        val srcStart = (clip.trimStartMs * pcm.sampleRate / 1_000L).toInt().coerceIn(0, pcm.samples.size)
+        val srcEnd = ((clip.trimStartMs + clip.durationMs) * pcm.sampleRate / 1_000L).toInt().coerceIn(srcStart, pcm.samples.size)
+        if (srcEnd <= srcStart) continue
+        val dstStart = (clip.startMs * MIX_SAMPLE_RATE / 1_000L).toInt()
+        val outCount = ((srcEnd - srcStart).toLong() * MIX_SAMPLE_RATE / pcm.sampleRate).toInt()
+        val step = pcm.sampleRate.toDouble() / MIX_SAMPLE_RATE
+        for (i in 0 until outCount) {
+            val dst = dstStart + i
+            if (dst >= totalSamples) break
+            val pos = srcStart + i * step
+            val i0 = pos.toInt().coerceIn(srcStart, srcEnd - 1)
+            val i1 = (i0 + 1).coerceAtMost(srcEnd - 1)
+            val frac = (pos - i0).toFloat().coerceIn(0f, 1f)
+            val value = pcm.samples[i0] * (1f - frac) + pcm.samples[i1] * frac
+            mix[dst] = (mix[dst] + value.roundToInt()).coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt()).toShort()
         }
-        val voiceItem = MediaItem.Builder().setUri(Uri.fromFile(voiceFile)).setClippingConfiguration(
-            MediaItem.ClippingConfiguration.Builder().setStartPositionMs(trimStartMs).setEndPositionMs(trimStartMs + voiceDurationMs).build()
-        ).build()
-        builder.addItem(EditedMediaItem.Builder(voiceItem).setRemoveVideo(true).build())
-        val tailMs = (totalDurationMs - startMs - voiceDurationMs).coerceAtLeast(0L)
-        if (tailMs > 0L) {
-            val silence = createSilenceWav(context, tailMs)
-            builder.addItem(EditedMediaItem.Builder(MediaItem.fromUri(Uri.fromFile(silence))).setRemoveVideo(true).build())
+        mixed++
+    }
+    if (mixed == 0) return null
+    val out = File(directory, "voice-mix-${UUID.randomUUID()}.wav")
+    val dataSize = totalSamples.toLong() * 2L
+    FileOutputStream(out).buffered(64 * 1024).use { output ->
+        val header = ByteBuffer.allocate(44).order(ByteOrder.LITTLE_ENDIAN)
+        header.put("RIFF".toByteArray(Charsets.US_ASCII)).putInt((36L + dataSize).toInt())
+        header.put("WAVE".toByteArray(Charsets.US_ASCII)).put("fmt ".toByteArray(Charsets.US_ASCII))
+        header.putInt(16).putShort(1).putShort(1).putInt(MIX_SAMPLE_RATE).putInt(MIX_SAMPLE_RATE * 2).putShort(2).putShort(16)
+        header.put("data".toByteArray(Charsets.US_ASCII)).putInt(dataSize.toInt())
+        output.write(header.array())
+        val chunk = ByteBuffer.allocate(16 * 1024).order(ByteOrder.LITTLE_ENDIAN)
+        var offset = 0
+        while (offset < totalSamples) {
+            chunk.clear()
+            val n = minOf(chunk.capacity() / 2, totalSamples - offset)
+            for (k in 0 until n) chunk.putShort(mix[offset + k])
+            output.write(chunk.array(), 0, n * 2)
+            offset += n
         }
-        builder.build()
+    }
+    return out
+}
+
+private fun decodeVoiceToMonoPcm(file: File): PcmClip? = readWavToMonoPcm(file) ?: decodeWithMediaCodec(file)
+
+private fun readWavToMonoPcm(file: File): PcmClip? {
+    RandomAccessFile(file, "r").use { raf ->
+        if (raf.length() < 44L) return null
+        val head = ByteArray(12); raf.readFully(head)
+        if (String(head, 0, 4, Charsets.US_ASCII) != "RIFF" || String(head, 8, 4, Charsets.US_ASCII) != "WAVE") return null
+        var channels = 1; var rate = 0; var bits = 16; var tag = 1
+        while (raf.filePointer + 8 <= raf.length()) {
+            val idBytes = ByteArray(4); raf.readFully(idBytes)
+            val sizeBytes = ByteArray(4); raf.readFully(sizeBytes)
+            val size = ByteBuffer.wrap(sizeBytes).order(ByteOrder.LITTLE_ENDIAN).int.toLong() and 0xFFFFFFFFL
+            when (String(idBytes, Charsets.US_ASCII)) {
+                "fmt " -> {
+                    val b = ByteArray(minOf(size, 40L).toInt()); raf.readFully(b)
+                    val f = ByteBuffer.wrap(b).order(ByteOrder.LITTLE_ENDIAN)
+                    tag = f.short.toInt() and 0xFFFF; channels = f.short.toInt().coerceAtLeast(1); rate = f.int
+                    f.int; f.short; bits = f.short.toInt()
+                    raf.seek(raf.filePointer + (size - b.size) + (size and 1L))
+                }
+                "data" -> {
+                    if (rate <= 0) return null
+                    val remaining = raf.length() - raf.filePointer
+                    val len = (if (size == 0L || size > remaining) remaining else size)
+                    val bytesPerSample = bits / 8
+                    if (bytesPerSample !in 2..4 || (tag != 1 && tag != 3 && tag != 0xFFFE)) return null
+                    val frames = (len / (bytesPerSample * channels)).toInt()
+                    val out = ShortArray(frames)
+                    val buf = ByteArray(bytesPerSample * channels * 4096)
+                    var done = 0
+                    while (done < frames) {
+                        val n = minOf(4096, frames - done)
+                        raf.readFully(buf, 0, n * bytesPerSample * channels)
+                        val bb = ByteBuffer.wrap(buf).order(ByteOrder.LITTLE_ENDIAN)
+                        for (k in 0 until n) {
+                            var sum = 0f
+                            for (c in 0 until channels) {
+                                sum += when {
+                                    tag == 3 && bits == 32 -> bb.float * 32768f
+                                    bits == 16 -> bb.short.toFloat()
+                                    bits == 24 -> { val lo = bb.get().toInt() and 0xFF; val mid = bb.get().toInt() and 0xFF; val hi = bb.get().toInt(); (((hi shl 16) or (mid shl 8) or lo) / 256f) }
+                                    else -> bb.int / 65536f
+                                }
+                            }
+                            out[done + k] = (sum / channels).roundToInt().coerceIn(-32768, 32767).toShort()
+                        }
+                        done += n
+                    }
+                    return PcmClip(out, rate)
+                }
+                else -> raf.seek(raf.filePointer + size + (size and 1L))
+            }
+        }
+    }
+    return null
+}
+
+private fun decodeWithMediaCodec(file: File): PcmClip? {
+    val extractor = MediaExtractor()
+    var codec: MediaCodec? = null
+    try {
+        extractor.setDataSource(file.absolutePath)
+        val track = (0 until extractor.trackCount).firstOrNull {
+            extractor.getTrackFormat(it).getString(MediaFormat.KEY_MIME)?.startsWith("audio/") == true
+        } ?: return null
+        extractor.selectTrack(track)
+        val format = extractor.getTrackFormat(track)
+        codec = MediaCodec.createDecoderByType(format.getString(MediaFormat.KEY_MIME)!!)
+        codec.configure(format, null, null, 0); codec.start()
+        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1)
+        var rate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+        var out = ShortArray(rate * 10); var size = 0
+        val info = MediaCodec.BufferInfo()
+        var inputDone = false; var outputDone = false
+        while (!outputDone) {
+            if (!inputDone) {
+                val inIndex = codec.dequeueInputBuffer(10_000)
+                if (inIndex >= 0) {
+                    val n = extractor.readSampleData(codec.getInputBuffer(inIndex)!!, 0)
+                    if (n < 0) { codec.queueInputBuffer(inIndex, 0, 0, 0, MediaCodec.BUFFER_FLAG_END_OF_STREAM); inputDone = true }
+                    else { codec.queueInputBuffer(inIndex, 0, n, extractor.sampleTime, 0); extractor.advance() }
+                }
+            }
+            val outIndex = codec.dequeueOutputBuffer(info, 10_000)
+            when {
+                outIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
+                    val f = codec.outputFormat
+                    channels = f.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceAtLeast(1); rate = f.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                }
+                outIndex >= 0 -> {
+                    val shorts = codec.getOutputBuffer(outIndex)!!.order(ByteOrder.nativeOrder()).asShortBuffer()
+                    val frames = shorts.remaining() / channels
+                    if (size + frames > out.size) out = out.copyOf(maxOf(out.size * 2, size + frames))
+                    for (k in 0 until frames) {
+                        var sum = 0
+                        for (c in 0 until channels) sum += shorts.get()
+                        out[size++] = (sum / channels).toShort()
+                    }
+                    codec.releaseOutputBuffer(outIndex, false)
+                    if (info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM != 0) outputDone = true
+                }
+            }
+        }
+        return PcmClip(out.copyOf(size), rate)
+    } finally {
+        runCatching { codec?.stop() }; runCatching { codec?.release() }; runCatching { extractor.release() }
     }
 }
 
