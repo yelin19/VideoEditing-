@@ -143,7 +143,14 @@ Format ကို အတိအကျလိုက်နာပါ။ စက္က�
 ဥပမာ— [00:01.250 - 00:02.840] Child: Let me go.
 
 Speaker label ကို APK က လက်ခံသော အောက်ပါ label များထဲမှသာ သုံးပါ—LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly။
-ဇာတ်ကောင်/voice group ခွဲခြားရန်—မင်းသားကို `LeadMan`, မင်းသမီးကို `LeadWoman`, အမျိုးသားဇာတ်ရံအားလုံးကို `SupportingMan`, အမျိုးသမီးဇာတ်ရံအားလုံးကို `SupportingWoman` ဟု သတ်မှတ်ပါ။ ဇာတ်လိုက်နှင့် ဇာတ်ရံကို `Man`/`Woman` တစ်မျိုးတည်းအဖြစ် မပေါင်းပါနှင့်။ ဇာတ်ကောင်အုပ်စုကို dialogue ၏အကြောင်းအရာနှင့် အသံဆက်စပ်မှုအပေါ်သာ အခြေခံ၍ တစ်သမတ်တည်းသတ်မှတ်ပါ။ Visual၊ action၊ scene description များကို မသုံးပါနှင့်။ ဇာတ်ကောင်အုပ်စုကို မသေချာလျှင် အသံအရ Man/Woman/Child/Elderly ကို သုံးပါ။
+ဇာတ်ကောင်နှင့် Voice group ခွဲခြားပုံ—
+1. အဓိကအမျိုးသားဇာတ်ကောင် (မင်းသား) ကို `LeadMan` ဟု သတ်မှတ်ပါ။
+2. အဓိကအမျိုးသမီးဇာတ်ကောင် (မင်းသမီး) ကို `LeadWoman` ဟု သတ်မှတ်ပါ။
+3. မင်းသားမဟုတ်သော အမျိုးသားဇာတ်ရံအားလုံးကို `SupportingMan` ဟု သတ်မှတ်ပါ။
+4. မင်းသမီးမဟုတ်သော အမျိုးသမီးဇာတ်ရံအားလုံးကို `SupportingWoman` ဟု သတ်မှတ်ပါ။
+5. APK voice mapping သည် `LeadMan` → Ko Banyar, `SupportingMan` → Htet Myat, `LeadWoman` → Thazin, `SupportingWoman` → Shoon ဖြစ်သည်။ Voice အမည်များကို dialogue စာသား သို့မဟုတ် speaker label ထဲ မထည့်ပါနှင့်။
+6. အုပ်စုကို ဇာတ်ကောင်၏ ဇာတ်လိုက်/ဇာတ်ရံအခန်းကဏ္ဍနှင့် dialogue ဆက်စပ်မှုအရ ခွဲပါ။ ကျား/မ အသံတူနေသည်ဆိုပြီး lead နှင့် supporting ကို group တစ်ခုတည်း မပေါင်းပါနှင့်။
+7. ဇာတ်ကောင်တစ်ဦးတည်း၏ cue အားလုံးတွင် သက်ဆိုင်ရာ label တစ်ခုတည်းကို တစ်သမတ်တည်းသုံးပါ။ အုပ်စုခွဲရာတွင် audio dialogue/context ကိုသာ အသုံးပြုပြီး visual, action, scene description များကို မသုံးပါနှင့်။ Role ကို dialogue မှ မသတ်မှတ်နိုင်မှသာ အသံအရ `Man`, `Woman`, `Child`, `Elderly` label ကို fallback အဖြစ် သုံးပါ။
 ဥပမာ—
 [00:01.250 - 00:02.840] LeadMan: မင်းသား၏ မူရင်းစကား
 [00:02.900 - 00:04.100] SupportingMan: အမျိုးသားဇာတ်ရံ၏ မူရင်းစကား
