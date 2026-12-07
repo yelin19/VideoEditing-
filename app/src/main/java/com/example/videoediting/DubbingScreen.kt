@@ -1968,9 +1968,21 @@ private fun SpeakerVoiceAssignments(
         SpeakerType.LEAD_FEMALE to "Lead female / မင်းသမီး",
         SpeakerType.SUPPORTING_FEMALE to "Supporting female / အမျိုးသမီးဇာတ်ရံ"
     )
+    var assignmentsExpanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
-        Text("Voice assignment · lead and supporting roles are separate", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
-        speakers.forEach { speaker ->
+        Row(
+            modifier = Modifier.fillMaxWidth().clickable { assignmentsExpanded = !assignmentsExpanded },
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("Voice assignment · lead and supporting roles are separate", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                if (!assignmentsExpanded) {
+                    Text("${speakers.size} roles • tap to choose voice", color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                }
+            }
+            Text(if (assignmentsExpanded) "Hide ▲" else "Show ▼", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        if (assignmentsExpanded) speakers.forEach { speaker ->
             var expanded by remember { mutableStateOf(false) }
             val count = cues.count { it.speaker == speaker }
             val selected = speakerVoices[speaker] ?: "khin-nwe"
