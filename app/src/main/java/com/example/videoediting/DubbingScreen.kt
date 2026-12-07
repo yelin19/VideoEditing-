@@ -207,7 +207,7 @@ internal fun DubbingScreen(
     // Master voice used only by the All Generate action. Selecting Thazin here
     // must make every subtitle use Thazin for that batch.
     val allGenerateVoice = remember {
-        mutableStateOf(initialVoiceSelections[0].takeIf { isYelinvoiceSelectableVoice(it) } ?: "khin-nwe")
+        mutableStateOf(initialVoiceSelections[0]?.takeIf { isYelinvoiceSelectableVoice(it) } ?: "khin-nwe")
     }
     val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
