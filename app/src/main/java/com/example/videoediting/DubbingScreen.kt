@@ -189,14 +189,14 @@ internal fun DubbingScreen(
     }
     val speakerVoices = remember {
         mutableStateMapOf<SpeakerType, String>().apply {
-            put(SpeakerType.LEAD_MALE, "ko-banyar")
-            put(SpeakerType.SUPPORTING_MALE, "htet-myat")
-            put(SpeakerType.LEAD_FEMALE, "thazin")
-            put(SpeakerType.SUPPORTING_FEMALE, "shoon")
-            put(SpeakerType.MAN, "ko-banyar")
-            put(SpeakerType.WOMAN, "thazin")
-            put(SpeakerType.CHILD, "shoon")
-            put(SpeakerType.ELDERLY, "htet-myat")
+            put(SpeakerType.LEAD_MALE, "thura")
+            put(SpeakerType.SUPPORTING_MALE, "zeya")
+            put(SpeakerType.LEAD_FEMALE, "thida")
+            put(SpeakerType.SUPPORTING_FEMALE, "khin-nwe")
+            put(SpeakerType.MAN, "thura")
+            put(SpeakerType.WOMAN, "thida")
+            put(SpeakerType.CHILD, "cho-cho")
+            put(SpeakerType.ELDERLY, "bhone-myint")
             SpeakerType.entries.forEach { speaker ->
                 cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
                     initialVoiceSelections[index]?.takeIf(::isYelinvoiceSelectableVoice)?.let { put(speaker, it) }

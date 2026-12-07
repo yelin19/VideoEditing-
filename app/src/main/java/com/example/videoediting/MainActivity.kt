@@ -148,7 +148,7 @@ Speaker label ကို APK က လက်ခံသော အောက်ပါ l
 2. အဓိကအမျိုးသမီးဇာတ်ကောင် (မင်းသမီး) ကို `LeadWoman` ဟု သတ်မှတ်ပါ။
 3. မင်းသားမဟုတ်သော အမျိုးသားဇာတ်ရံအားလုံးကို `SupportingMan` ဟု သတ်မှတ်ပါ။
 4. မင်းသမီးမဟုတ်သော အမျိုးသမီးဇာတ်ရံအားလုံးကို `SupportingWoman` ဟု သတ်မှတ်ပါ။
-5. APK voice mapping သည် `LeadMan` → Ko Banyar, `SupportingMan` → Htet Myat, `LeadWoman` → Thazin, `SupportingWoman` → Shoon ဖြစ်သည်။ Voice အမည်များကို dialogue စာသား သို့မဟုတ် speaker label ထဲ မထည့်ပါနှင့်။
+5. APK တွင် voice style ၁၃ မျိုး ရှိပါသည်—`ချိုချို`, `မြမြ`, `ဖိုးကြည်`, `ဘဲကလေး`, `ငှက်ကလေး`, `ခင်နွယ်`, `သီတာ`, `နှင်းဆီ`, `စန္ဒာ`, `ဇေယျာ`, `သူရ`, `ကိုမာန်`, `ဘုန်းမြင့်`။ Transcription output တွင် voice style အမည်ကို မရေးပါနှင့်။ App ၏ default voice assignment သည် `LeadMan` → သူရ, `SupportingMan` → ဇေယျာ, `LeadWoman` → သီတာ, `SupportingWoman` → ခင်နွယ်, `Child` → ချိုချို, `Elderly` → ဘုန်းမြင့် ဖြစ်ပြီး Voice assignment menu မှ နောက်ပိုင်းတွင် ပြောင်းရွေးနိုင်ပါသည်။ Voice အမည်များကို dialogue စာသား သို့မဟုတ် speaker label ထဲ မထည့်ပါနှင့်။
 6. အုပ်စုကို ဇာတ်ကောင်၏ ဇာတ်လိုက်/ဇာတ်ရံအခန်းကဏ္ဍနှင့် dialogue ဆက်စပ်မှုအရ ခွဲပါ။ ကျား/မ အသံတူနေသည်ဆိုပြီး lead နှင့် supporting ကို group တစ်ခုတည်း မပေါင်းပါနှင့်။
 7. ဇာတ်ကောင်တစ်ဦးတည်း၏ cue အားလုံးတွင် သက်ဆိုင်ရာ label တစ်ခုတည်းကို တစ်သမတ်တည်းသုံးပါ။ အုပ်စုခွဲရာတွင် audio dialogue/context ကိုသာ အသုံးပြုပြီး visual, action, scene description များကို မသုံးပါနှင့်။ Role ကို dialogue မှ မသတ်မှတ်နိုင်မှသာ အသံအရ `Man`, `Woman`, `Child`, `Elderly` label ကို fallback အဖြစ် သုံးပါ။
 ဥပမာ—
