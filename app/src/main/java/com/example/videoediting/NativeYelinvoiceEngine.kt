@@ -28,6 +28,7 @@ internal class NativeYelinvoiceEngine(private val modelDirectory: File) : AutoCl
         style: FloatArray,
         outputFile: File,
         speed: Float,
+        pitchSemitones: Float = 0f,
         onProgress: (Int, String) -> Unit = { _, _ -> }
     ) {
         require(tokens.isNotEmpty()) { "No phoneme tokens" }
@@ -72,7 +73,8 @@ internal class NativeYelinvoiceEngine(private val modelDirectory: File) : AutoCl
             sTensor.close()
         }
         require(samples.size >= 2_400 && samples.all { it.isFinite() }) { "Invalid generated audio" }
-        val adjusted = adjustSpeed(samples, speed)
+        val pitched = adjustPitch(samples, pitchSemitones)
+        val adjusted = adjustSpeed(pitched, speed)
         onProgress(78, "Audio generated")
         writeWav(outputFile, adjusted, 24_000)
         onProgress(90, "Encoding")
@@ -117,6 +119,20 @@ internal class NativeYelinvoiceEngine(private val modelDirectory: File) : AutoCl
         val factor = speed.coerceIn(0.75f, 1.5f)
         if (kotlin.math.abs(factor - 1f) < 0.001f) return samples
         val length = max(1, (samples.size / factor).toInt())
+        return FloatArray(length) { index ->
+            val source = index * factor
+            val left = source.toInt().coerceIn(0, samples.lastIndex)
+            val right = (left + 1).coerceAtMost(samples.lastIndex)
+            val fraction = source - left
+            samples[left] * (1f - fraction) + samples[right] * fraction
+        }
+    }
+
+    /** Simple resampling pitch shift used by the NC Voice character presets. */
+    private fun adjustPitch(samples: FloatArray, semitones: Float): FloatArray {
+        if (samples.isEmpty() || kotlin.math.abs(semitones) < 0.01f) return samples
+        val factor = Math.pow(2.0, (semitones / 12f).toDouble()).toFloat().coerceIn(0.5f, 2f)
+        val length = (samples.size / factor).toInt().coerceAtLeast(2)
         return FloatArray(length) { index ->
             val source = index * factor
             val left = source.toInt().coerceIn(0, samples.lastIndex)

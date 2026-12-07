@@ -144,14 +144,7 @@ private val DubbingCard = Color(0xFF262B3B)
 private val TimelineTrack = Color(0xFF30364A)
 private val Cyan = Color(0xFF62E8FF)
 private val Violet = Color(0xFFB887FF)
-internal val YelinvoiceVoices = listOf("shoon", "thazin", "ko-banyar", "htet-myat")
-private fun voiceDisplayName(id: String): String = when (id) {
-    "shoon" -> "Shoon"
-    "thazin" -> "Thazin"
-    "ko-banyar" -> "Ko Banyar"
-    "htet-myat" -> "Htet Myat"
-    else -> id
-}
+private fun voiceDisplayName(id: String): String = yelinvoiceDisplayName(id)
 private fun cuesForSpeaker(cues: List<SubtitleCue>, speaker: SpeakerType): List<Int> =
     cues.indices.filter { cues[it].speaker == speaker }
 
@@ -191,7 +184,7 @@ internal fun DubbingScreen(
     val voiceTrimStarts = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
-            putAll(initialVoiceSelections.filterValues { it in YelinvoiceVoices })
+            putAll(initialVoiceSelections.filterValues(::isYelinvoiceSelectableVoice))
         }
     }
     val speakerVoices = remember {
@@ -206,7 +199,7 @@ internal fun DubbingScreen(
             put(SpeakerType.ELDERLY, "htet-myat")
             SpeakerType.entries.forEach { speaker ->
                 cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
-                    initialVoiceSelections[index]?.takeIf { it in YelinvoiceVoices }?.let { put(speaker, it) }
+                    initialVoiceSelections[index]?.takeIf(::isYelinvoiceSelectableVoice)?.let { put(speaker, it) }
                 }
             }
         }
@@ -214,7 +207,7 @@ internal fun DubbingScreen(
     // Master voice used only by the All Generate action. Selecting Thazin here
     // must make every subtitle use Thazin for that batch.
     val allGenerateVoice = remember {
-        mutableStateOf(initialVoiceSelections[0].takeIf { it in YelinvoiceVoices } ?: "shoon")
+        mutableStateOf(initialVoiceSelections[0].takeIf(::isYelinvoiceSelectableVoice) ?: "khin-nwe")
     }
     val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
@@ -278,12 +271,13 @@ internal fun DubbingScreen(
     }
     val installedVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
-            YelinvoiceVoices.forEach { put(it, isYelinvoiceVoiceInstalled(context, it)) }
+            YelinvoiceVoicePacks.forEach { put(it.id, isYelinvoiceVoiceInstalled(context, it.id)) }
         }
     }
+    fun isVoiceInstalled(voice: String): Boolean = installedVoices[yelinvoicePackId(voice)] == true
     val resumableVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
-            YelinvoiceVoices.forEach { put(it, hasYelinvoiceVoicePackPartial(context, it)) }
+            YelinvoiceVoicePacks.forEach { put(it.id, hasYelinvoiceVoicePackPartial(context, it.id)) }
         }
     }
     val downloadingVoices = remember { mutableStateMapOf<String, Float>() }
@@ -315,19 +309,20 @@ internal fun DubbingScreen(
     }
 
     fun downloadVoicePack(voice: String) {
-        if (downloadingVoices.containsKey(voice) || installedVoices[voice] == true) return
-        downloadingVoices[voice] = 0f
+        val pack = if (YelinvoiceVoicePacks.any { it.id == voice }) voice else yelinvoicePackId(voice)
+        if (downloadingVoices.containsKey(pack) || installedVoices[pack] == true) return
+        downloadingVoices[pack] = 0f
         dubbingScope.launch {
-            downloadYelinvoiceVoice(context, voice) { progress ->
-                dubbingScope.launch(Dispatchers.Main.immediate) { downloadingVoices[voice] = progress }
+            downloadYelinvoiceVoice(context, pack) { progress ->
+                dubbingScope.launch(Dispatchers.Main.immediate) { downloadingVoices[pack] = progress }
             }.onSuccess {
-                installedVoices[voice] = true
-                resumableVoices[voice] = false
-                downloadingVoices.remove(voice)
+                installedVoices[pack] = true
+                resumableVoices[pack] = false
+                downloadingVoices.remove(pack)
                 screenMessage = "${voiceDisplayName(voice)} voice pack ကို သိမ်းပြီးပါပြီ။ Internet မလိုဘဲ Generate လုပ်နိုင်ပါပြီ။"
             }.onFailure { error ->
-                resumableVoices[voice] = hasYelinvoiceVoicePackPartial(context, voice)
-                downloadingVoices.remove(voice)
+                resumableVoices[pack] = hasYelinvoiceVoicePackPartial(context, pack)
+                downloadingVoices.remove(pack)
                 screenMessage = "${voiceDisplayName(voice)} download မအောင်မြင်ပါ: ${error.message ?: "unknown error"}"
             }
         }
@@ -385,8 +380,8 @@ internal fun DubbingScreen(
     suspend fun runVoiceCue(index: Int, forcedVoice: String? = null): String? {
         val cue = cues.getOrNull(index) ?: return "Subtitle မတွေ့ပါ"
         if (cue.text.isBlank()) return "စာသားမရှိပါ"
-        val voice = forcedVoice ?: voiceSelections[index] ?: "shoon"
-        if (installedVoices[voice] != true) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
+        val voice = forcedVoice ?: voiceSelections[index] ?: "khin-nwe"
+        if (!isVoiceInstalled(voice)) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
         val speed = voiceSpeeds[index] ?: 1f
         val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
         val targetDurationMs = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
@@ -410,7 +405,7 @@ internal fun DubbingScreen(
         val preparedJson = withTimeoutOrNull(30_000L) {
             webView.evaluateJavascript(
                 "(function run(n){ if (window.prepareNativeInputs) { window.prepareNativeInputs(" +
-                    "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, ${JSONObject.quote("$serial|$index")}); } " +
+                    "${JSONObject.quote(spokenText)}, ${JSONObject.quote(yelinvoicePackId(voice))}, ${JSONObject.quote("$serial|$index")}); } " +
                     "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);",
                 null
             )
@@ -424,17 +419,17 @@ internal fun DubbingScreen(
                 val tokens = LongArray(tokenJson.length()) { tokenJson.getLong(it) }
                 val styleJson = payload.getJSONArray("style")
                 val style = FloatArray(styleJson.length()) { styleJson.getDouble(it).toFloat() }
-                if (nativeEngineVoice.value != voice) {
+                if (nativeEngineVoice.value != yelinvoicePackId(voice)) {
                     nativeEngineHolder.value?.close()
                     nativeEngineHolder.value = withContext(Dispatchers.IO) {
-                        NativeYelinvoiceEngine(yelinvoicePackDirectory(context, voice))
+                        NativeYelinvoiceEngine(yelinvoicePackDirectory(context, yelinvoicePackId(voice)))
                     }
-                    nativeEngineVoice.value = voice
+                    nativeEngineVoice.value = yelinvoicePackId(voice)
                 }
                 ttsProgress[index] = 35
                 ttsPhase[index] = "Native generating"
                 withContext(Dispatchers.IO) {
-                    nativeEngineHolder.value?.synthesize(tokens, style, rawOutput, speed)
+                    nativeEngineHolder.value?.synthesize(tokens, style, rawOutput, speed, yelinvoicePitchSemitones(voice))
                 }
                 ttsProgress[index] = 78
                 ttsPhase[index] = "Audio generated"
@@ -471,11 +466,11 @@ internal fun DubbingScreen(
             }
         }
         val script = "(function run(n){ if (window.generateVoice) { window.generateVoice(" +
-            "${JSONObject.quote(spokenText)}, ${JSONObject.quote(voice)}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
+            "${JSONObject.quote(spokenText)}, ${JSONObject.quote(yelinvoicePackId(voice))}, $speed, ${JSONObject.quote("$serial|$index")}); } " +
             "else if (n > 0) { setTimeout(function(){ run(n - 1); }, 200); } })(150);"
         webView.evaluateJavascript(script, null)
         // first use of a voice also has to load the ~170 MB model, so allow much longer
-        val timeoutMs = if (ttsLoadedVoice.value == voice) 120_000L else 420_000L
+        val timeoutMs = if (ttsLoadedVoice.value == yelinvoicePackId(voice)) 120_000L else 420_000L
         val result = withTimeoutOrNull(timeoutMs) { deferred.await() }
         if (ttsPendingHolder.value?.serial == serial) ttsPendingHolder.value = null
         if (result == null) {
@@ -488,12 +483,12 @@ internal fun DubbingScreen(
     }
 
     fun generateOfflineVoice(index: Int) {
-        val voice = voiceSelections[index] ?: "shoon"
+        val voice = voiceSelections[index] ?: "khin-nwe"
         if (cues.getOrNull(index)?.text.isNullOrBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
             return
         }
-        if (installedVoices[voice] != true) {
+        if (!isVoiceInstalled(voice)) {
             downloadVoicePack(voice)
             screenMessage = "${voiceDisplayName(voice)} voice pack ကို အရင် download လုပ်ပါ။"
             return
@@ -519,11 +514,11 @@ internal fun DubbingScreen(
             .flatMap { speaker -> cues.indices.filter { cues[it].speaker == speaker } }
         val indices = orderedIndices.ifEmpty { cues.indices.toList() }
         val requestedVoices = indices.associateWith { index ->
-            speakerVoices[cues[index].speaker] ?: voiceSelections[index] ?: "shoon"
+            speakerVoices[cues[index].speaker] ?: voiceSelections[index] ?: "khin-nwe"
         }
         val selectedVoiceIds = requestedVoices.values.distinct()
         val mixedVoices = selectedVoiceIds.size > 1
-        val missing = selectedVoiceIds.filter { installedVoices[it] != true }
+        val missing = selectedVoiceIds.filter { !isVoiceInstalled(it) }
         if (missing.isNotEmpty()) {
             missing.forEach { downloadVoicePack(it) }
             screenMessage = "လိုအပ်တဲ့ ${missing.joinToString(", ") { voiceDisplayName(it) }} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
@@ -533,7 +528,7 @@ internal fun DubbingScreen(
         fun hasCompletedRequestedVoice(index: Int): Boolean {
             val path = voicePaths[index] ?: return false
             val file = File(path)
-            val requestedVoice = requestedVoices[index] ?: "shoon"
+            val requestedVoice = requestedVoices[index] ?: "khin-nwe"
             val cue = cues[index]
             val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
             val speed = voiceSpeeds[index] ?: 1f
@@ -565,7 +560,7 @@ internal fun DubbingScreen(
             val failures = ArrayList<String>()
             var done = completedIndices.size
             for (index in pendingIndices) {
-                val error = runVoiceCue(index, forcedVoice = requestedVoices[index] ?: "shoon")
+                val error = runVoiceCue(index, forcedVoice = requestedVoices[index] ?: "khin-nwe")
                 if (error == null) {
                     done++
                     ttsDoneCount.intValue = done
@@ -1069,9 +1064,9 @@ internal fun DubbingScreen(
                 generating = ttsBusy && ttsTargetHolder.value == safeIndex,
                 generationProgress = ttsProgress[safeIndex] ?: 0,
                 generationPhase = ttsPhase[safeIndex].orEmpty(),
-                selectedVoice = voiceSelections[safeIndex] ?: "shoon",
-                voicePackInstalled = installedVoices[voiceSelections[safeIndex] ?: "shoon"] == true,
-                voiceDownloadProgress = downloadingVoices[voiceSelections[safeIndex] ?: "shoon"],
+                selectedVoice = voiceSelections[safeIndex] ?: "khin-nwe",
+                voicePackInstalled = isVoiceInstalled(voiceSelections[safeIndex] ?: "khin-nwe"),
+                voiceDownloadProgress = downloadingVoices[yelinvoicePackId(voiceSelections[safeIndex] ?: "khin-nwe")],
                 speed = voiceSpeeds[safeIndex] ?: 1f,
                 onTextChange = { index, text ->
                     stopVoicePreview()
@@ -1092,7 +1087,7 @@ internal fun DubbingScreen(
                         if (speaker != SpeakerType.UNKNOWN) speakerVoices[speaker] = voice
                     }
                     publishVoiceSelections()
-                    if (installedVoices[voice] != true) downloadVoicePack(voice)
+                    if (!isVoiceInstalled(voice)) downloadVoicePack(voice)
                 },
                 onVoiceMenuOpen = {
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
@@ -1978,7 +1973,7 @@ private fun SpeakerVoiceAssignments(
         speakers.forEach { speaker ->
             var expanded by remember { mutableStateOf(false) }
             val count = cues.count { it.speaker == speaker }
-            val selected = speakerVoices[speaker] ?: "shoon"
+            val selected = speakerVoices[speaker] ?: "khin-nwe"
             Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 OutlinedButton(
                     onClick = { expanded = true },
@@ -1987,8 +1982,8 @@ private fun SpeakerVoiceAssignments(
                 ) {
                     Text("${displayLabels[speaker] ?: speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     when {
-                        installedVoices[selected] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
-                        downloadingVoices[selected] != null -> Text("${((downloadingVoices[selected] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
+                        isVoiceInstalled(selected) -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
+                        downloadingVoices[yelinvoicePackId(selected)] != null -> Text("${((downloadingVoices[yelinvoicePackId(selected)] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
                         else -> Text("Download", color = Color(0xFFFFD27D), fontSize = 9.sp)
                     }
                 }
@@ -2027,7 +2022,7 @@ private fun AllSubtitleVoicePicker(
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         var allVoiceMenuExpanded by remember { mutableStateOf(false) }
         val allSelectedVoice = YelinvoiceVoices.firstOrNull { voice ->
-            cues.indices.all { (selectedVoices[it] ?: "shoon") == voice }
+            cues.indices.all { (selectedVoices[it] ?: "khin-nwe") == voice }
         }
         Box(Modifier.fillMaxWidth().padding(top = 3.dp)) {
             Button(

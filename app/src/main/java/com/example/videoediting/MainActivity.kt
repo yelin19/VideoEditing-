@@ -1948,14 +1948,14 @@ private fun loadVoiceSelections(prefs: android.content.SharedPreferences): Map<I
         json.keys().forEach { key ->
             val index = key.toIntOrNull() ?: return@forEach
             val voice = json.optString(key, "shoon")
-            if (voice in YelinvoiceVoices) selections[index] = voice
+            if (isYelinvoiceSelectableVoice(voice)) selections[index] = voice
         }
     }
     return selections
 }
 
 private fun voiceSelectionsToJson(selections: Map<Int, String>): String = JSONObject().apply {
-    selections.forEach { (index, voice) -> if (voice in YelinvoiceVoices) put(index.toString(), voice) }
+    selections.forEach { (index, voice) -> if (isYelinvoiceSelectableVoice(voice)) put(index.toString(), voice) }
 }.toString()
 
 private fun loadVoiceSpeeds(prefs: android.content.SharedPreferences): Map<Int, Float> {

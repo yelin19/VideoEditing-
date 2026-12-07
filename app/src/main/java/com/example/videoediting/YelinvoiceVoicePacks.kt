@@ -43,7 +43,7 @@ internal suspend fun downloadYelinvoiceVoice(
     onProgress: (Float) -> Unit
 ): Result<Unit> = withContext(Dispatchers.IO) {
     runCatching {
-        require(voice in YelinvoiceVoices) { "Unknown voice: $voice" }
+        require(YelinvoiceVoicePacks.any { it.id == voice }) { "Unknown voice: $voice" }
         val directory = yelinvoicePackDirectory(context, voice).apply { mkdirs() }
         MODEL_FILES.forEachIndexed { fileIndex, fileName ->
             val target = File(directory, fileName)
