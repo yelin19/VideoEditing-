@@ -1988,18 +1988,19 @@ private fun SpeakerVoiceAssignments(
                     }
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    YelinvoiceVoicePacks.forEach { pack ->
+                    YelinvoiceVoiceOptions.forEach { option ->
+                        val pack = YelinvoiceVoicePacks.first { it.id == option.packId }
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text(if (selected == pack.id) "✓ ${pack.displayName}" else pack.displayName, color = if (selected == pack.id) Cyan else Color.White, fontSize = 11.sp)
+                                    Text(if (selected == option.id) "✓ ${option.displayName}" else option.displayName, color = if (selected == option.id) Cyan else Color.White, fontSize = 11.sp)
                                     Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
                                 }
                             },
                             onClick = {
                                 expanded = false
-                                onSpeakerVoiceChange(speaker, pack.id)
-                                if (installedVoices[pack.id] != true) onDownloadVoice(pack.id)
+                                onSpeakerVoiceChange(speaker, option.id)
+                                if (installedVoices[option.packId] != true) onDownloadVoice(option.id)
                             }
                         )
                     }
@@ -2041,16 +2042,17 @@ private fun AllSubtitleVoicePicker(
                 Text("Apply to all", color = Color(0xFFB7F6FF), fontSize = 9.sp)
             }
             DropdownMenu(expanded = allVoiceMenuExpanded, onDismissRequest = { allVoiceMenuExpanded = false }) {
-                YelinvoiceVoicePacks.forEach { pack ->
-                    val selected = (allSelectedVoice ?: "") == pack.id
-                    val installed = installedVoices[pack.id] == true
-                    val resumable = resumableVoices[pack.id] == true
-                    val progress = downloadingVoices[pack.id]
+                YelinvoiceVoiceOptions.forEach { option ->
+                    val pack = YelinvoiceVoicePacks.first { it.id == option.packId }
+                    val selected = (allSelectedVoice ?: "") == option.id
+                    val installed = installedVoices[option.packId] == true
+                    val resumable = resumableVoices[option.packId] == true
+                    val progress = downloadingVoices[option.packId]
                     DropdownMenuItem(
                         text = {
                             Column {
                                 Text(
-                                    if (selected) "✓ ${pack.displayName}" else pack.displayName,
+                                    if (selected) "✓ ${option.displayName}" else option.displayName,
                                     color = if (selected) Cyan else Color.White,
                                     fontSize = 11.sp,
                                     fontWeight = FontWeight.Bold
@@ -2060,14 +2062,14 @@ private fun AllSubtitleVoicePicker(
                         },
                         onClick = {
                             allVoiceMenuExpanded = false
-                            onAllVoiceChange(pack.id)
+                            onAllVoiceChange(option.id)
                         },
                         trailingIcon = {
                             when {
                                 installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 8.sp)
                                 progress != null -> Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
                                 else -> OutlinedButton(
-                                    onClick = { onDownloadVoice(pack.id) },
+                                    onClick = { onDownloadVoice(option.id) },
                                     modifier = Modifier.height(29.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp),
                                     shape = RoundedCornerShape(7.dp)
