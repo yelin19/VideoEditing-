@@ -157,7 +157,7 @@ Speaker label ကို APK က လက်ခံသော အောက်ပါ l
 [00:04.150 - 00:05.500] LeadWoman: မင်းသမီး၏ မူရင်းစကား
 [00:05.600 - 00:06.900] SupportingWoman: အမျိုးသမီးဇာတ်ရံ၏ မူရင်းစကား
 အရေးကြီးသည်—ဇာတ်ကောင်၏ role ကို အရင်ဆုံးခွဲပါ။ အဓိက/ဇာတ်ရံ role မသတ်မှတ်နိုင်လျှင် အသက်အုပ်စုနှင့် ကျား/မ ကို ခွဲပါ။ ကလေးအသံ သို့မဟုတ် ကလေးဟု သိသာလျှင် `Child` ကို သုံးပါ။ လူကြီး/အသက်ကြီးသူဟု သိသာလျှင် `Elderly` ကို သုံးပါ။ အရွယ်ရောက်သူဖြစ်လျှင် အမျိုးသားအသံကို `Man`၊ အမျိုးသမီးအသံကို `Woman` ဟု သုံးပါ။ `ChildMan`, `ChildWoman`, `ElderlyMan`, `ElderlyWoman` ကဲ့သို့ APK မလက်ခံသော label အသစ်များ မဖန်တီးပါနှင့်။
-မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေး/ကလေးမ/ကလေးယောက်ျားလေး → Child, ယောက်ျား/ကျား → Man, မိန်းမ/မ → Woman, လူကြီး/အဘိုး/အဘွား → Elderly
+မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေး/ကလေးမ/ကလေးယောက်ျားလေး → Child, ယောက်ျား/ကျား → Man, မိန်းမ/မ → Woman, လူကြီး/အဘိုး/အဘွား → Elderly။ Elderly ကို ကျား/မ မခွဲဘဲ လူကြီးအသံအတွက် voice တစ်မျိုးတည်းအဖြစ်ထားပါ။
 
 အပိုင်း A စည်းမျဉ်းများ—
 1. မူရင်းဘာသာစကား၊ မူရင်းစကားလုံး၊ စကားပြောပုံနှင့် အာမေဍိတ်များကို မပြောင်းပါနှင့်။ စကားလုံးမထည့်၊ မဖြုတ်ပါနှင့်။
@@ -174,7 +174,7 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 အဓိကလိုက်နာရန်—
 1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS.mmm - MM:SS.mmm] format နှင့် millisecond များကို အတိအကျထိန်းသိမ်းပါ။
 2. LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။ Role-specific label များကိုလည်း မူရင်းအတိုင်း ထိန်းသိမ်းပါ။
-3. မြန်မာ speaker label ပါလာလျှင် APK mapping ကို ထိန်းသိမ်းပါ— ကလေးမ → Child, ယောက်ကျားလေး/ကျား/အဘိုး → Man, မ/အဘွား → Woman။ ကျား/မ မသိနိုင်သည့် source label `Elderly` ဖြစ်လျှင် `Elderly` အတိုင်းထားပါ။
+3. မြန်မာ speaker label ပါလာလျှင် APK mapping ကို ထိန်းသိမ်းပါ— ကလေးမ/ကလေးယောက်ျားလေး → Child, ယောက်ကျားလေး/ကျား → Man, မ/မိန်းမ → Woman, အဘိုး/အဘွား/လူကြီး → Elderly။ Elderly label ကို ကျား/မ မခွဲဘဲ အတိုင်းထားပါ။
 4. Speaker label မည်သို့ပင်ဖြစ်စေ dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
 5. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `LeadMan`, `LeadWoman`, `SupportingMan`, `SupportingWoman`, `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
 5. ဘာသာပြန်စာသားကို သဘာဝကျပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ မလိုအပ်သော စကားလုံးအပိုများ မထည့်ပါနှင့်။ သတ်မှတ် subtitle အချိန်ထက် အသံရှည်လာပါက စာသားကို အတင်းမဖြတ်ဘဲ မူရင်း speed အတိုင်း အဆုံးထိဖတ်နိုင်ရမည်။
@@ -2382,10 +2382,10 @@ private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
         "leadwoman", "protagonistwoman" -> SpeakerType.LEAD_FEMALE
         "supportingman", "supportman", "sidecharacterman" -> SpeakerType.SUPPORTING_MALE
         "supportingwoman", "supportwoman", "sidecharacterwoman" -> SpeakerType.SUPPORTING_FEMALE
-        "man", "male", "boy", "oldman", "grandpa", "အဘိုး", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
-        "woman", "female", "girl", "oldwoman", "grandma", "granny", "အဘွား", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
+        "man", "male", "boy", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
+        "woman", "female", "girl", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
         "child", "kid", "ကလေး" -> SpeakerType.CHILD
-        "elderly", "လူကြီး", "လူအို" -> SpeakerType.ELDERLY
+        "elderly", "oldman", "grandpa", "oldwoman", "grandma", "granny", "အဘိုး", "အဘွား", "လူကြီး", "လူအို" -> SpeakerType.ELDERLY
         else -> SpeakerType.UNKNOWN
     }
     return speaker to match.groupValues[2].trim()
