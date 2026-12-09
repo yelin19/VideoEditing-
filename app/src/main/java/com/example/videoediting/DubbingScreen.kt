@@ -1961,7 +1961,7 @@ private fun SpeakerVoiceAssignments(
         SpeakerType.LEAD_MALE, SpeakerType.SUPPORTING_MALE,
         SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE,
         SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY
-    )
+    ).filter { speaker -> cues.any { it.speaker == speaker } }
     val displayLabels = mapOf(
         SpeakerType.LEAD_MALE to "Lead male / မင်းသား",
         SpeakerType.SUPPORTING_MALE to "Supporting male / အမျိုးသားဇာတ်ရံ",
