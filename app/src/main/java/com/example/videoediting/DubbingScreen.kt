@@ -197,7 +197,9 @@ internal fun DubbingScreen(
             put(SpeakerType.SUPPORTING_FEMALE, "khin-nwe")
             put(SpeakerType.MAN, "thura")
             put(SpeakerType.WOMAN, "thida")
-            put(SpeakerType.CHILD, "cho-cho")
+            put(SpeakerType.CHILD_BOY, "phoe-kyi")
+            put(SpeakerType.CHILD_GIRL, "cho-cho")
+            put(SpeakerType.CHILD, "mya-mya")
             put(SpeakerType.ELDERLY, "bhone-myint")
             SpeakerType.entries.forEach { speaker ->
                 cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
@@ -512,7 +514,7 @@ internal fun DubbingScreen(
         val orderedIndices = listOf(
             SpeakerType.LEAD_MALE, SpeakerType.SUPPORTING_MALE,
             SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE,
-            SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY, SpeakerType.UNKNOWN
+            SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD_BOY, SpeakerType.CHILD_GIRL, SpeakerType.CHILD, SpeakerType.ELDERLY, SpeakerType.UNKNOWN
         )
             .flatMap { speaker -> cues.indices.filter { cues[it].speaker == speaker } }
         val indices = orderedIndices.ifEmpty { cues.indices.toList() }
@@ -2019,13 +2021,16 @@ private fun SpeakerVoiceAssignments(
     val speakers = listOf(
         SpeakerType.LEAD_MALE, SpeakerType.SUPPORTING_MALE,
         SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE,
-        SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD, SpeakerType.ELDERLY
+        SpeakerType.MAN, SpeakerType.WOMAN, SpeakerType.CHILD_BOY, SpeakerType.CHILD_GIRL, SpeakerType.CHILD, SpeakerType.ELDERLY
     ).filter { speaker -> cues.any { it.speaker == speaker } }
     val displayLabels = mapOf(
         SpeakerType.LEAD_MALE to "Lead male / မင်းသား",
         SpeakerType.SUPPORTING_MALE to "Supporting male / အမျိုးသားဇာတ်ရံ",
         SpeakerType.LEAD_FEMALE to "Lead female / မင်းသမီး",
-        SpeakerType.SUPPORTING_FEMALE to "Supporting female / အမျိုးသမီးဇာတ်ရံ"
+        SpeakerType.SUPPORTING_FEMALE to "Supporting female / အမျိုးသမီးဇာတ်ရံ",
+        SpeakerType.CHILD_BOY to "Child boy / ကလေးယောက်ျားလေး",
+        SpeakerType.CHILD_GIRL to "Child girl / ကလေးမလေး",
+        SpeakerType.CHILD to "Child / ကျားမမသိရသေး"
     )
     var assignmentsExpanded by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {

@@ -140,17 +140,17 @@ private const val SCRIPT_TRANSCRIPTION_PROMPT = """ဒီ video ရဲ့ audio 
 APK ထဲသို့ တိုက်ရိုက် paste လုပ်ရန် dialogue-only script ပဲ ထုတ်ပေးပါ။
 Format ကို အတိအကျလိုက်နာပါ။ စက္ကန့်ကို မပတ်လည်ဘဲ millisecond ၃ လုံးအထိ ရေးပါ—
 [MM:SS.mmm - MM:SS.mmm] Speaker: Original dialogue
-ဥပမာ— [00:01.250 - 00:02.840] Child: Let me go.
+ဥပမာ— [00:01.250 - 00:02.840] ChildGirl: Let me go.
 
-Speaker label ကို APK က လက်ခံသော အောက်ပါ label များထဲမှသာ သုံးပါ—LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly။ လူတစ်ယောက်ချင်းစီ၏ label ကို script တစ်ခုလုံးတွင် တစ်သမတ်တည်းထားပါ။
+Speaker label ကို APK က လက်ခံသော အောက်ပါ label များထဲမှသာ သုံးပါ—LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, ChildBoy, ChildGirl, Child, Elderly။ လူတစ်ယောက်ချင်းစီ၏ label ကို script တစ်ခုလုံးတွင် တစ်သမတ်တည်းထားပါ။
 ဇာတ်ကောင်နှင့် Voice group ခွဲခြားပုံ—
 1. အဓိကအမျိုးသားဇာတ်ကောင် (မင်းသား) ကို `LeadMan` ဟု သတ်မှတ်ပါ။
 2. အဓိကအမျိုးသမီးဇာတ်ကောင် (မင်းသမီး) ကို `LeadWoman` ဟု သတ်မှတ်ပါ။
 3. မင်းသားမဟုတ်သော အမျိုးသားဇာတ်ရံအားလုံးကို `SupportingMan` ဟု သတ်မှတ်ပါ။
 4. မင်းသမီးမဟုတ်သော အမျိုးသမီးဇာတ်ရံအားလုံးကို `SupportingWoman` ဟု သတ်မှတ်ပါ။
-5. APK တွင် voice style ၁၃ မျိုး ရှိပါသည်—`ချိုချို`, `မြမြ`, `ဖိုးကြည်`, `ဘဲကလေး`, `ငှက်ကလေး`, `ခင်နွယ်`, `သီတာ`, `နှင်းဆီ`, `စန္ဒာ`, `ဇေယျာ`, `သူရ`, `ကိုမာန်`, `ဘုန်းမြင့်`။ Transcription output တွင် voice style အမည်ကို မရေးပါနှင့်။ App ၏ default voice assignment သည် `LeadMan` → သူရ, `SupportingMan` → ဇေယျာ, `LeadWoman` → သီတာ, `SupportingWoman` → ခင်နွယ်, `Child` → ချိုချို, `Elderly` → ဘုန်းမြင့် ဖြစ်ပြီး Voice assignment menu မှ နောက်ပိုင်းတွင် ပြောင်းရွေးနိုင်ပါသည်။ Voice အမည်များကို dialogue စာသား သို့မဟုတ် speaker label ထဲ မထည့်ပါနှင့်။
+5. APK တွင် voice style ၁၃ မျိုး ရှိပါသည်—`ချိုချို`, `မြမြ`, `ဖိုးကြည်`, `ဘဲကလေး`, `ငှက်ကလေး`, `ခင်နွယ်`, `သီတာ`, `နှင်းဆီ`, `စန္ဒာ`, `ဇေယျာ`, `သူရ`, `ကိုမာန်`, `ဘုန်းမြင့်`။ Transcription output တွင် voice style အမည်ကို မရေးပါနှင့်။ App ၏ default voice assignment သည် `LeadMan` → သူရ, `SupportingMan` → ဇေယျာ, `LeadWoman` → သီတာ, `SupportingWoman` → ခင်နွယ်, `ChildBoy` → ဖိုးကြည်, `ChildGirl` → ချိုချို, `Child` → မြမြ, `Elderly` → ဘုန်းမြင့် ဖြစ်ပြီး Voice assignment menu မှ နောက်ပိုင်းတွင် ပြောင်းရွေးနိုင်ပါသည်။ Voice အမည်များကို dialogue စာသား သို့မဟုတ် speaker label ထဲ မထည့်ပါနှင့်။
 6. အုပ်စုကို ဇာတ်ကောင်၏ ဇာတ်လိုက်/ဇာတ်ရံအခန်းကဏ္ဍနှင့် dialogue ဆက်စပ်မှုအရ ခွဲပါ။ ကျား/မ အသံတူနေသည်ဆိုပြီး lead နှင့် supporting ကို group တစ်ခုတည်း မပေါင်းပါနှင့်။
-7. လူနှစ်ယောက် သို့မဟုတ် ထိုထက်ပိုသော အမျိုးသားများ ပြောနေပါက လူတစ်ယောက်ကို `LeadMan`၊ အခြားလူကို `SupportingMan` ဟု ခွဲပါ။ အမျိုးသမီးနှစ်ယောက် သို့မဟုတ် ထိုထက်ပိုသော အမျိုးသမီးများ ပြောနေပါက လူတစ်ယောက်ကို `LeadWoman`၊ အခြားလူကို `SupportingWoman` ဟု ခွဲပါ။ အဓိက/ဇာတ်ရံ မသိသာလျှင်လည်း လူတစ်ယောက်ချင်းစီကို အဲဒီ label နှစ်စုံထဲမှ တစ်ခုစီ သတ်မှတ်ပြီး label တစ်ခုတည်းဖြင့် လူနှစ်ယောက်ကို မရောပါနှင့်။ ထို့ကြောင့် ယောက်ျားနှစ်ယောက်သည် အသံနှစ်မျိုး၊ မိန်းမနှစ်ယောက်သည် အသံနှစ်မျိုး ရွေးနိုင်ပါမည်။
+7. လူနှစ်ယောက် သို့မဟုတ် ထိုထက်ပိုသော အမျိုးသားများ ပြောနေပါက လူတစ်ယောက်ကို `LeadMan`၊ အခြားလူကို `SupportingMan` ဟု ခွဲပါ။ အမျိုးသမီးနှစ်ယောက် သို့မဟုတ် ထိုထက်ပိုသော အမျိုးသမီးများ ပြောနေပါက လူတစ်ယောက်ကို `LeadWoman`၊ အခြားလူကို `SupportingWoman` ဟု ခွဲပါ။ ကလေးယောက်ျားလေးနှင့် ကလေးမလေးကို မရောပါနှင့်—`ChildBoy` နှင့် `ChildGirl` ကို သုံးပါ။ ထို့ကြောင့် ယောက်ျားနှစ်ယောက်၊ မိန်းမနှစ်ယောက်၊ ကလေးယောက်ျားလေးနှင့် ကလေးမလေးတို့အတွက် အသံများ သီးခြားရွေးနိုင်ပါမည်။
 8. ဇာတ်ကောင်တစ်ဦးတည်း၏ cue အားလုံးတွင် သက်ဆိုင်ရာ label တစ်ခုတည်းကို တစ်သမတ်တည်းသုံးပါ။ အုပ်စုခွဲရာတွင် audio dialogue/context ကိုသာ အသုံးပြုပြီး visual, action, scene description များကို မသုံးပါနှင့်။ Role ကို dialogue မှ မသတ်မှတ်နိုင်ပြီး လူတစ်ယောက်တည်းသာ ရှိမှသာ အသံအရ `Man`, `Woman`, `Child`, `Elderly` label ကို fallback အဖြစ် သုံးပါ။
 ဥပမာ—
 [00:01.250 - 00:02.840] LeadMan: မင်းသား၏ မူရင်းစကား
@@ -163,8 +163,8 @@ Speaker label ကို APK က လက်ခံသော အောက်ပါ l
 မိန်းမနှစ်ယောက် ဥပမာ—
 [00:03.100 - 00:04.000] LeadWoman: ပထမမိန်းမ၏ စကား
 [00:04.100 - 00:05.000] SupportingWoman: ဒုတိယမိန်းမ၏ စကား
-အရေးကြီးသည်—ဇာတ်ကောင်၏ role ကို အရင်ဆုံးခွဲပါ။ အဓိက/ဇာတ်ရံ role မသတ်မှတ်နိုင်လျှင် အသက်အုပ်စုနှင့် ကျား/မ ကို ခွဲပါ။ ကလေးအသံ သို့မဟုတ် ကလေးဟု သိသာလျှင် `Child` ကို သုံးပါ။ လူကြီး/အသက်ကြီးသူဟု သိသာလျှင် `Elderly` ကို သုံးပါ။ အရွယ်ရောက်သူဖြစ်လျှင် အမျိုးသားအသံကို `Man`၊ အမျိုးသမီးအသံကို `Woman` ဟု သုံးပါ။ `ChildMan`, `ChildWoman`, `ElderlyMan`, `ElderlyWoman` ကဲ့သို့ APK မလက်ခံသော label အသစ်များ မဖန်တီးပါနှင့်။
-မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေး/ကလေးမ/ကလေးယောက်ျားလေး → Child, ယောက်ျား/ကျား → Man, မိန်းမ/မ → Woman, လူကြီး/အဘိုး/အဘွား → Elderly။ Elderly ကို ကျား/မ မခွဲဘဲ လူကြီးအသံအတွက် voice တစ်မျိုးတည်းအဖြစ်ထားပါ။
+အရေးကြီးသည်—ဇာတ်ကောင်၏ role ကို အရင်ဆုံးခွဲပါ။ ကလေးယောက်ျားလေးဟု သိသာလျှင် `ChildBoy`၊ ကလေးမလေးဟု သိသာလျှင် `ChildGirl`၊ ကျား/မ မသိနိုင်သော ကလေးကို `Child` ဟု သုံးပါ။ လူကြီး/အသက်ကြီးသူဟု သိသာလျှင် `Elderly` ကို သုံးပါ။ အရွယ်ရောက်သူဖြစ်လျှင် အမျိုးသားအသံကို `Man`၊ အမျိုးသမီးအသံကို `Woman` ဟု သုံးပါ။
+မြန်မာ label ပါလာလျှင် APK နှင့်ကိုက်ညီအောင် ဒီ mapping ကို အတိအကျသုံးပါ— ကလေးယောက်ျားလေး/ကောင်လေး → ChildBoy, ကလေးမ/မိန်းကလေးငယ် → ChildGirl, ကျား/မ မသိနိုင်သော ကလေး → Child, ယောက်ျား/ကျား → Man, မိန်းမ/မ → Woman, လူကြီး/အဘိုး/အဘွား → Elderly။ Elderly ကို ကျား/မ မခွဲဘဲ လူကြီးအသံအတွက် voice တစ်မျိုးတည်းအဖြစ်ထားပါ။
 
 အပိုင်း A စည်းမျဉ်းများ—
 1. မူရင်းဘာသာစကား၊ မူရင်းစကားလုံး၊ စကားပြောပုံနှင့် အာမေဍိတ်များကို မပြောင်းပါနှင့်။ စကားလုံးမထည့်၊ မဖြုတ်ပါနှင့်။
@@ -180,18 +180,18 @@ private const val SCRIPT_TRANSLATION_PROMPT = """အောက်ပါ timestamp
 
 အဓိကလိုက်နာရန်—
 1. Timestamp ကို လုံးဝမပြောင်းပါနှင့်။ [MM:SS.mmm - MM:SS.mmm] format နှင့် millisecond များကို အတိအကျထိန်းသိမ်းပါ။
-2. LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။ Role-specific label များကိုလည်း မူရင်းအတိုင်း ထိန်းသိမ်းပါ။
-3. ယောက်ျားနှစ်ယောက် သို့မဟုတ် မိန်းမနှစ်ယောက်၏ dialogue များ ရှိပါက မူရင်း speaker ခွဲခြားမှုကို မပေါင်းပါနှင့်။ ယောက်ျားများအတွက် `LeadMan` နှင့် `SupportingMan`၊ မိန်းမများအတွက် `LeadWoman` နှင့် `SupportingWoman` label များကို မူရင်းအတိုင်း ထိန်းသိမ်းပါ။ လူတစ်ယောက်ချင်းစီကို label တစ်ခုတည်းဖြင့် တစ်သမတ်တည်းထားပါ။
-4. မြန်မာ speaker label ပါလာလျှင် APK mapping ကို ထိန်းသိမ်းပါ— ကလေးမ/ကလေးယောက်ျားလေး → Child, ယောက်ကျားလေး/ကျား → Man, မ/မိန်းမ → Woman, အဘိုး/အဘွား/လူကြီး → Elderly။ Elderly label ကို ကျား/မ မခွဲဘဲ အတိုင်းထားပါ။
+2. LeadMan, LeadWoman, SupportingMan, SupportingWoman, Man, Woman, ChildBoy, ChildGirl, Child, Elderly speaker label များကို မပြောင်းပါနှင့်။ Role-specific label များကိုလည်း မူရင်းအတိုင်း ထိန်းသိမ်းပါ။
+3. ယောက်ျားနှစ်ယောက် သို့မဟုတ် မိန်းမနှစ်ယောက်၏ dialogue များ ရှိပါက မူရင်း speaker ခွဲခြားမှုကို မပေါင်းပါနှင့်။ ယောက်ျားများအတွက် `LeadMan` နှင့် `SupportingMan`၊ မိန်းမများအတွက် `LeadWoman` နှင့် `SupportingWoman` label များကို မူရင်းအတိုင်း ထိန်းသိမ်းပါ။ ကလေးယောက်ျားလေးနှင့် ကလေးမလေးကိုလည်း မပေါင်းပါနှင့်—`ChildBoy` နှင့် `ChildGirl` ကို အတိုင်းထားပါ။ လူတစ်ယောက်ချင်းစီကို label တစ်ခုတည်းဖြင့် တစ်သမတ်တည်းထားပါ။
+4. မြန်မာ speaker label ပါလာလျှင် APK mapping ကို ထိန်းသိမ်းပါ— ကလေးယောက်ျားလေး/ကောင်လေး → ChildBoy, ကလေးမ/မိန်းကလေးငယ် → ChildGirl, ကျား/မ မသိနိုင်သော ကလေး → Child, ယောက်ကျားလေး/ကျား → Man, မ/မိန်းမ → Woman, အဘိုး/အဘွား/လူကြီး → Elderly။ Elderly label ကို ကျား/မ မခွဲဘဲ အတိုင်းထားပါ။
 5. Speaker label မည်သို့ပင်ဖြစ်စေ dialogue အားလုံးကို မူရင်းအဓိပ္ပာယ်မပျောက်အောင် မြန်မာလို သဘာဝကျကျ ဘာသာပြန်ပါ။
-6. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `LeadMan`, `LeadWoman`, `SupportingMan`, `SupportingWoman`, `Man`, `Woman`, `Child`, `Elderly` ကို အတိအကျထားပါ။
+6. Speaker label များကို APK နှင့်ကိုက်ညီစေရန် လုံးဝမပြောင်းပါနှင့်။ `LeadMan`, `LeadWoman`, `SupportingMan`, `SupportingWoman`, `Man`, `Woman`, `ChildBoy`, `ChildGirl`, `Child`, `Elderly` ကို အတိအကျထားပါ။
 7. ဘာသာပြန်စာသားကို သဘာဝကျပြီး အဓိပ္ပာယ်ပြည့်စုံစွာ ရေးပါ။ မလိုအပ်သော စကားလုံးအပိုများ မထည့်ပါနှင့်။ သတ်မှတ် subtitle အချိန်ထက် အသံရှည်လာပါက စာသားကို အတင်းမဖြတ်ဘဲ မူရင်း speed အတိုင်း အဆုံးထိဖတ်နိုင်ရမည်။
 8. Timestamp ထပ်နေသော dialogue များကို မဖျက်ပါနှင့်။ စာကြောင်းအားလုံးကို မူရင်းအစီအစဉ်အတိုင်း ထားပါ။
 9. Subtitle အချိန်ကျော်လွန်သွားလျှင်လည်း ဘာသာပြန်စာသားကို မဖြတ်ပါနှင့်၊ အသံ speed မမြှင့်ပါနှင့်။ မူရင်းအမြန်နှုန်းအတိုင်း အဆုံးထိဖတ်ပါမည်။
 10. အဆုံးတွင် explanation၊ summary၊ English ပြန်စာ မထည့်ပါနှင့်။ Speaker label များမပြောင်းထားသော timestamped script ပဲ ထုတ်ပေးပါ။
 
 ထုတ်ပေးရမည့် format—
-[00:00 - 00:01] Child: မြန်မာဘာသာပြန်စာသား
+[00:00 - 00:01] ChildGirl: မြန်မာဘာသာပြန်စာသား
 [00:01 - 00:02] Man: မြန်မာဘာသာပြန်စာသား
 [00:02 - 00:03] LeadMan: မြန်မာဘာသာပြန်စာသား
 [00:03 - 00:04] SupportingMan: မြန်မာဘာသာပြန်စာသား
@@ -202,7 +202,7 @@ private data class LogoPosition(val x: Float = .86f, val y: Float = .92f)
 internal enum class SpeakerType(val label: String) {
     LEAD_MALE("LeadMan"), LEAD_FEMALE("LeadWoman"),
     SUPPORTING_MALE("SupportingMan"), SUPPORTING_FEMALE("SupportingWoman"),
-    MAN("Man"), WOMAN("Woman"), CHILD("Child"), ELDERLY("Elderly"), UNKNOWN("Unknown")
+    MAN("Man"), WOMAN("Woman"), CHILD_BOY("ChildBoy"), CHILD_GIRL("ChildGirl"), CHILD("Child"), ELDERLY("Elderly"), UNKNOWN("Unknown")
 }
 internal data class SubtitleCue(
     val startMs: Long,
@@ -2406,7 +2406,8 @@ private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
         ?: return SpeakerType.UNKNOWN to raw.trim()
     val originalLabel = match.groupValues[1].trim()
     val burmeseSpeaker = when (originalLabel) {
-        "ကလေးမ" -> SpeakerType.CHILD
+        "ကလေးမ", "မိန်းကလေးငယ်" -> SpeakerType.CHILD_GIRL
+        "ကလေးယောက်ျားလေး", "ကောင်လေး" -> SpeakerType.CHILD_BOY
         "ယောက်ကျားလေး", "ကျား" -> SpeakerType.MAN
         "မ" -> SpeakerType.WOMAN
         else -> null
@@ -2421,6 +2422,8 @@ private fun parseSpeakerLabel(raw: String): Pair<SpeakerType, String> {
         "supportingwoman", "supportwoman", "sidecharacterwoman" -> SpeakerType.SUPPORTING_FEMALE
         "man", "male", "boy", "ယောက်ကျား", "အမျိုးသား" -> SpeakerType.MAN
         "woman", "female", "girl", "မိန်းမ", "အမျိုးသမီး" -> SpeakerType.WOMAN
+        "childboy", "boychild", "malechild", "ကလေးယောက်ျားလေး", "ကောင်လေး" -> SpeakerType.CHILD_BOY
+        "childgirl", "girlchild", "femalechild", "ကလေးမ", "မိန်းကလေးငယ်" -> SpeakerType.CHILD_GIRL
         "child", "kid", "ကလေး" -> SpeakerType.CHILD
         "elderly", "oldman", "grandpa", "oldwoman", "grandma", "granny", "အဘိုး", "အဘွား", "လူကြီး", "လူအို" -> SpeakerType.ELDERLY
         else -> SpeakerType.UNKNOWN
