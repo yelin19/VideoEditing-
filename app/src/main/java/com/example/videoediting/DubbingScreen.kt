@@ -1225,7 +1225,7 @@ internal fun DubbingScreen(
                                             Text("${(progress * 100).toInt()}%", color = Color(0xFF53628F), fontSize = 11.sp)
                                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(82.dp).height(4.dp), color = Color(0xFF53628F), trackColor = Color(0xFFD8D8D2))
                                         }
-                                        else -> OutlinedButton(onClick = { onDownloadVoice(pack.id) }, shape = RoundedCornerShape(24.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 4.dp)) {
+                                        else -> OutlinedButton(onClick = { downloadVoicePack(pack.id) }, shape = RoundedCornerShape(24.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 4.dp)) {
                                             Text(if (resumable) "Resume" else "Download", color = Color(0xFF53628F), fontSize = 12.sp)
                                         }
                                     }
