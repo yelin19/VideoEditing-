@@ -59,6 +59,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.Switch
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -95,6 +96,7 @@ import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
+import androidx.compose.ui.window.Dialog
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.delay
@@ -222,6 +224,7 @@ internal fun DubbingScreen(
     var screenMessage by remember { mutableStateOf<String?>(null) }
     var selectedIndex by remember { mutableIntStateOf(0) }
     var showSubtitleVoiceCard by remember { mutableStateOf(true) }
+    var showVoiceLibrary by remember { mutableStateOf(false) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     var showVoiceTimeline by remember { mutableStateOf(true) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
@@ -608,7 +611,7 @@ internal fun DubbingScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)) ) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)).padding(top = 4.dp)) {
         key(webViewGeneration) {
         AndroidView(
             factory = { viewContext ->
@@ -776,7 +779,12 @@ internal fun DubbingScreen(
             modifier = Modifier.size(1.dp)
         )
         }
-        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 6.dp)
+                .clip(RoundedCornerShape(16.dp)).background(Color(0xFF171B26))
+                .border(1.dp, Color(0xFF2B3344), RoundedCornerShape(16.dp)).padding(horizontal = 8.dp, vertical = 7.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             val (backInteraction, backSnappy) = rememberSnappyButton()
             IconButton(onClick = {
                 onBack()
@@ -785,6 +793,7 @@ internal fun DubbingScreen(
                 Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
+            TextButton(onClick = { showVoiceLibrary = true }) { Text("Voice library", color = Cyan, fontSize = 10.sp) }
             val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
                 publishVoicePaths()
@@ -793,11 +802,11 @@ internal fun DubbingScreen(
                 publishVoiceTrimStarts()
                 publishVoiceSelections()
                 onBack()
-            }, interactionSource = doneInteraction, modifier = doneSnappy) { Text("Done", color = Color.White) }
+            }, interactionSource = doneInteraction, modifier = doneSnappy) { Text("Done", color = Cyan, fontWeight = FontWeight.Bold) }
         }
 
-        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 12.dp)) {
-            Box(Modifier.fillMaxWidth().height(400.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black)) {
+        Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(horizontal = 10.dp)) {
+            Box(Modifier.fillMaxWidth().height(320.dp).clip(RoundedCornerShape(18.dp)).background(Color.Black).border(1.dp, Color(0xFF30384B), RoundedCornerShape(18.dp))) {
                 if (videoUri != null) {
                     VideoPreview(
                         uri = videoUri,
@@ -846,8 +855,8 @@ internal fun DubbingScreen(
                 Text(formatDubbingTime(cues.maxOfOrNull { it.endMs } ?: 0L), color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.width(54.dp))
             }
 
-            Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (muteOriginal) "Original video audio: OFF" else "Original video audio: ON", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1F2B)).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(if (muteOriginal) "Original video audio · OFF" else "Original video audio · ON", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                 Switch(checked = !muteOriginal, onCheckedChange = { muteOriginal = !it; onMuteOriginalChange(muteOriginal) })
             }
             if (showVoiceTimeline) {
@@ -1039,6 +1048,12 @@ internal fun DubbingScreen(
                 },
                 onDownloadVoice = { voice -> downloadVoicePack(voice) }
             )
+            VoicePackDownloadManager(
+                installedVoices = installedVoices.toMap(),
+                resumableVoices = resumableVoices.toMap(),
+                downloadingVoices = downloadingVoices.toMap(),
+                onDownloadVoice = { voice -> downloadVoicePack(voice) }
+            )
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1177,6 +1192,50 @@ internal fun DubbingScreen(
                 },
                 containerColor = DubbingCard
             )
+        }
+        if (showVoiceLibrary) {
+            Dialog(onDismissRequest = { showVoiceLibrary = false }) {
+                Surface(color = Color(0xFFF8F7F3), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().fillMaxHeight(.92f)) {
+                    Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("yelin voice", color = Color(0xFF4E5D8F), fontSize = 25.sp, fontWeight = FontWeight.Bold)
+                                Text("OFFLINE LIBRARY", color = Color(0xFF72788C), fontSize = 9.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
+                            }
+                            TextButton(onClick = { showVoiceLibrary = false }) { Text("Close", color = Color(0xFF4E5D8F)) }
+                        }
+                        Spacer(Modifier.height(18.dp))
+                        Text("Download a voice once. Use it offline whenever you need it.", color = Color(0xFF242632), fontSize = 17.sp, lineHeight = 23.sp)
+                        Spacer(Modifier.height(18.dp))
+                        Text("VOICE PACKS", color = Color(0xFF6B7390), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Spacer(Modifier.height(4.dp))
+                        Column(Modifier.verticalScroll(rememberScrollState()).weight(1f)) {
+                            YelinvoiceVoicePacks.forEach { pack ->
+                                val progress = downloadingVoices[pack.id]
+                                val installed = installedVoices[pack.id] == true
+                                val resumable = resumableVoices[pack.id] == true
+                                Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(pack.displayName, color = Color(0xFF242632), fontSize = 20.sp)
+                                        Text(if (installed) "Installed · Ready offline" else "${pack.sizeLabel} · ${YelinvoiceVoiceOptions.count { it.packId == pack.id }} styles", color = Color(0xFF5F6473), fontSize = 12.sp)
+                                    }
+                                    when {
+                                        installed -> Text("✓", color = Color(0xFF53628F), fontSize = 27.sp, fontWeight = FontWeight.Bold)
+                                        progress != null -> Column(horizontalAlignment = Alignment.End) {
+                                            Text("${(progress * 100).toInt()}%", color = Color(0xFF53628F), fontSize = 11.sp)
+                                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(82.dp).height(4.dp), color = Color(0xFF53628F), trackColor = Color(0xFFD8D8D2))
+                                        }
+                                        else -> OutlinedButton(onClick = { onDownloadVoice(pack.id) }, shape = RoundedCornerShape(24.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 4.dp)) {
+                                            Text(if (resumable) "Resume" else "Download", color = Color(0xFF53628F), fontSize = 12.sp)
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        Text("Voice styles share these four base packs. Download only the packs you use.", color = Color(0xFF777B86), fontSize = 11.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -2015,6 +2074,62 @@ private fun SpeakerVoiceAssignments(
                                 if (installedVoices[option.packId] != true) onDownloadVoice(option.id)
                             }
                         )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun VoicePackDownloadManager(
+    installedVoices: Map<String, Boolean>,
+    resumableVoices: Map<String, Boolean>,
+    downloadingVoices: Map<String, Float>,
+    onDownloadVoice: (String) -> Unit
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(
+        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)
+            .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B1F2C))
+            .border(1.dp, Color(0xFF30384B), RoundedCornerShape(14.dp))
+            .padding(horizontal = 10.dp, vertical = 8.dp)
+    ) {
+        Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text("OFFLINE VOICE PACKS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text("Download once · use without internet", color = Color(0xFFA7ACBC), fontSize = 10.sp)
+            }
+            Text(if (expanded) "Hide ▲" else "Manage ▼", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+        }
+        if (expanded) {
+            Spacer(Modifier.height(5.dp))
+            Text("NC Voice styles share four base packs. Download only the packs you need.", color = Color(0xFF858DA3), fontSize = 9.sp)
+            YelinvoiceVoicePacks.forEach { pack ->
+                val progress = downloadingVoices[pack.id]
+                val installed = installedVoices[pack.id] == true
+                val resumable = resumableVoices[pack.id] == true
+                Row(
+                    Modifier.fillMaxWidth().padding(top = 6.dp).clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFF252B3A)).padding(horizontal = 9.dp, vertical = 7.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(Modifier.weight(1f)) {
+                        Text(pack.displayName, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${pack.sizeLabel} · ${YelinvoiceVoiceOptions.count { it.packId == pack.id }} styles", color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                    }
+                    when {
+                        installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        progress != null -> Column(horizontalAlignment = Alignment.End) {
+                            Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(72.dp).height(4.dp).clip(RoundedCornerShape(3.dp)), color = Cyan, trackColor = Color(0xFF41485B))
+                        }
+                        else -> OutlinedButton(
+                            onClick = { onDownloadVoice(pack.id) },
+                            modifier = Modifier.height(30.dp),
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp),
+                            shape = RoundedCornerShape(8.dp)
+                        ) { Text(if (resumable) "Resume" else "Download", fontSize = 9.sp) }
                     }
                 }
             }

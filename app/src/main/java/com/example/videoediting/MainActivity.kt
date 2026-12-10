@@ -237,7 +237,29 @@ private data class EditorPreset(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MaterialTheme(colorScheme = darkColorScheme(primary = Accent, background = Background, surface = Panel)) { EditorScreen() } }
+        window.statusBarColor = AndroidColor.rgb(12, 15, 23)
+        window.navigationBarColor = AndroidColor.rgb(12, 15, 23)
+        setContent {
+            MaterialTheme(
+                colorScheme = darkColorScheme(
+                    primary = Accent,
+                    onPrimary = Color.White,
+                    secondary = Color(0xFF62E8FF),
+                    background = Background,
+                    onBackground = Color.White,
+                    surface = Panel,
+                    surfaceVariant = Color(0xFF232938),
+                    onSurface = Color.White,
+                    onSurfaceVariant = Color(0xFFB7BED0),
+                    outline = Color(0xFF3D465A)
+                ),
+                shapes = Shapes(
+                    small = RoundedCornerShape(10.dp),
+                    medium = RoundedCornerShape(14.dp),
+                    large = RoundedCornerShape(18.dp)
+                )
+            ) { EditorScreen() }
+        }
     }
 }
 
@@ -553,8 +575,12 @@ private fun EditorScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Background).padding(horizontal = 16.dp, vertical = 8.dp)) {
-        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+    Column(Modifier.fillMaxSize().background(Background).padding(horizontal = 14.dp, vertical = 8.dp)) {
+        Row(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF171B26))
+                .border(1.dp, Color(0xFF2B3344), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             Column(Modifier.weight(1f)) {
                 Text("VIDEO STUDIO", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
                 Text("Make it yours.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
@@ -565,10 +591,10 @@ private fun EditorScreen() {
             }
         }
         Spacer(Modifier.height(4.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1.05f)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(1.05f).padding(top = 4.dp, bottom = 2.dp)) {
             val previewWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             val previewHeight = previewWidth * 16f / 9f
-            Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D))) {
+            Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D)).border(1.dp, Color(0xFF30384B), RoundedCornerShape(18.dp))) {
                 if (videoUri != null && !exporting) VideoPreview(videoUri!!, audioUri, mirror, zoom, muteOriginal, videoAudioVolume, replacementAudioEnabled, replacementAudioVolume, subtitlePreviewRestartKey, subtitleCues, voiceTracks, voiceOffsets, voiceTrimDurations, voiceTrimStarts, Modifier.fillMaxSize(), seekToMs = previewPositionMs, seekRequestKey = subtitleSeekRequestKey, onPosition = { previewPositionMs = it })
                 if (videoUri == null) Column(Modifier.align(Alignment.Center), horizontalAlignment = Alignment.CenterHorizontally) {
                     Icon(Icons.Default.Movie, null, tint = Color(0xFF73798C), modifier = Modifier.size(36.dp))
@@ -618,7 +644,7 @@ private fun EditorScreen() {
             Icon(Icons.Default.Movie, null); Spacer(Modifier.width(8.dp)); Text(if (videoUri == null) "Choose a video" else "Change video", fontWeight = FontWeight.SemiBold)
         }
         Spacer(Modifier.height(6.dp))
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)).padding(bottom = 12.dp)) {
+        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)).padding(top = 4.dp, bottom = 16.dp)) {
         SectionTitle("VIDEO")
         SectionTitle("သိမ်းထားသော တည်းဖြတ်မှုအပြင်အဆင်များ")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -1104,7 +1130,10 @@ private fun EditorScreen() {
 }
 
 @Composable
-private fun SectionTitle(text: String) { Text(text, color = Color(0xFFA7ACBC), fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp, modifier = Modifier.padding(bottom = 5.dp)) }
+private fun SectionTitle(text: String) {
+    Text(text, color = Color(0xFFB7C0D8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.25.sp,
+        modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+}
 
 @Composable
 internal fun rememberSnappyButton(
