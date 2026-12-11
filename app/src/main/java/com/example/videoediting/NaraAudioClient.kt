@@ -17,7 +17,10 @@ import org.json.JSONObject
  * proxy is expected to authenticate with Nara and return the WAV response.
  * Expected proxy route: POST {baseUrl}/api/v1/text-to-speech/{voice_id}
  */
-internal class NaraAudioClient(private val baseUrl: String) {
+internal class NaraAudioClient(
+    private val baseUrl: String,
+    private val apiKey: String = ""
+) {
     private val normalizedBaseUrl = baseUrl.trim().trimEnd('/')
 
     suspend fun synthesizeToFile(
@@ -41,6 +44,7 @@ internal class NaraAudioClient(private val baseUrl: String) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "audio/wav, application/json")
+                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
             }
             try {
                 val body = JSONObject().apply {
@@ -110,6 +114,7 @@ internal class NaraAudioClient(private val baseUrl: String) {
                 doOutput = true
                 setRequestProperty("Content-Type", "application/json; charset=utf-8")
                 setRequestProperty("Accept", "application/octet-stream")
+                if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
             }
             val pcm = File(destination.parentFile, "${destination.name}.pcm.part")
             try {

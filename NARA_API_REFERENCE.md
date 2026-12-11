@@ -37,6 +37,6 @@ Use either `Authorization: Bearer nara_sk_...` or `x-api-key: nara_sk_...`. The 
 
 ## Integration implications for VideoEditing-
 
-The app uses a server-side proxy URL for Nara online mode. The Android client never stores a Nara API key. It can send the selected voice ID and subtitle text to the proxy using either `nara-drama-1` (rendered WAV) or `nara-mini-2` with `stream: true` (raw PCM). The Mini 2 path wraps the 24 kHz mono signed 16-bit PCM response into a WAV file before fitting it to the subtitle timeline. The existing offline engine remains available separately with the four original voice packs.
+The app supports both a server-side proxy URL and a user-configured direct REST base URL for Nara online mode. When direct REST mode is selected, the user supplies the API key at runtime in the app settings; it is stored only in local app preferences and is not embedded in source or the APK build. The client can send the selected voice ID and subtitle text using either `nara-drama-1` (rendered WAV) or `nara-mini-2` with `stream: true` (raw PCM). The Mini 2 path wraps the 24 kHz mono signed 16-bit PCM response into a WAV file before fitting it to the subtitle timeline. The existing offline engine remains available separately with the four original voice packs.
 
 The proxy must provide `POST {baseUrl}/api/v1/text-to-speech/{voice_id}` and forward the request to Nara with the server-side key. The current implementation does not automatically retry a failed stream and does not embed a Nara key in the APK.
