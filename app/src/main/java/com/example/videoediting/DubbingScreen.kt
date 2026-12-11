@@ -205,6 +205,10 @@ internal fun DubbingScreen(
     val voiceOffsets = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceOffsets) } }
     val voiceTrimDurations = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimDurations) } }
     val voiceTrimStarts = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
+    val naraPrefs = remember(context) { context.getSharedPreferences("nara_audio", android.content.Context.MODE_PRIVATE) }
+    var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
+    var naraMini2Mode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mini2_mode", true)) }
+    var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { id ->
@@ -265,10 +269,6 @@ internal fun DubbingScreen(
     val ttsPhase = remember { mutableStateMapOf<Int, String>() }
     val nativeEngineHolder = remember { mutableStateOf<NativeYelinvoiceEngine?>(null) }
     val nativeEngineVoice = remember { mutableStateOf("") }
-    val naraPrefs = remember(context) { context.getSharedPreferences("nara_audio", android.content.Context.MODE_PRIVATE) }
-    var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
-    var naraMini2Mode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mini2_mode", true)) }
-    var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
