@@ -1374,6 +1374,15 @@ internal fun DubbingScreen(
                             )
                         }
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                naraPrefs.edit()
+                                    .putString("proxy_url", naraProxyUrl.trim())
+                                    .putBoolean("online_mode", naraOnlineMode)
+                                    .putBoolean("mini2_mode", naraMini2Mode)
+                                    .apply()
+                                screenMessage = "Nara settings ကို သိမ်းပြီးပါပြီ။"
+                                showNaraSettings = false
+                            }) { Text("Save", color = Violet, fontWeight = FontWeight.Bold) }
                             TextButton(onClick = { showNaraSettings = false }) { Text("Close", color = Cyan) }
                         }
                     }
