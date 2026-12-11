@@ -18,6 +18,12 @@ internal val NaraVoiceOptions = listOf(
 )
 
 internal val NaraVoiceIds = NaraVoiceOptions.map { it.id }
+internal val NaraVoiceGroups = listOf(
+    "လူအို / ဖွားအို" to listOf("u-hla-than", "dawdaw", "eaindar"),
+    "မိန်းမပျို" to listOf("nadi", "thazin", "thiri", "naidar", "khin", "kyipyar"),
+    "လူလတ်ပိုင်း" to listOf("kyaw-zaw", "ko-lwin"),
+    "ကလေးငယ်" to listOf("tharthar", "meemee")
+)
 internal fun naraVoiceOption(id: String): YelinvoiceVoiceOption? = NaraVoiceOptions.firstOrNull { it.id == id }
 internal fun isNaraSelectableVoice(id: String): Boolean = id in NaraVoiceIds
 internal fun availableVoiceOptions(online: Boolean): List<YelinvoiceVoiceOption> =

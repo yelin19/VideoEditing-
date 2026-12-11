@@ -1374,6 +1374,16 @@ internal fun DubbingScreen(
                                 }
                             )
                         }
+                        Text("NARA VOICE IDS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 10.dp))
+                        NaraVoiceGroups.forEach { (title, ids) ->
+                            val names = ids.mapNotNull { id -> naraVoiceOption(id)?.displayName?.substringBefore(" ·") }
+                            Text(title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 5.dp))
+                            Text(
+                                names.zip(ids).joinToString(" · ") { (name, id) -> "$name ($id)" },
+                                color = Color(0xFFA7ACBC), fontSize = 9.sp, lineHeight = 13.sp
+                            )
+                        }
+                        Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး အထက်ပါ ID များထဲမှ ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 9.sp, modifier = Modifier.padding(top = 7.dp))
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 naraPrefs.edit()
