@@ -249,6 +249,7 @@ internal fun DubbingScreen(
     var selectedIndex by remember { mutableIntStateOf(0) }
     var showSubtitleVoiceCard by remember { mutableStateOf(true) }
     var showVoiceLibrary by remember { mutableStateOf(false) }
+    var showNaraSettings by remember { mutableStateOf(false) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
     var showVoiceTimeline by remember { mutableStateOf(true) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
@@ -872,6 +873,7 @@ internal fun DubbingScreen(
                 Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
+            TextButton(onClick = { showNaraSettings = true }) { Text("Nara settings", color = Violet, fontSize = 10.sp) }
             TextButton(onClick = { showVoiceLibrary = true }) { Text("Voice library", color = Cyan, fontSize = 10.sp) }
             val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
@@ -1325,6 +1327,58 @@ internal fun DubbingScreen(
                 },
                 containerColor = DubbingCard
             )
+        }
+        if (showNaraSettings) {
+            Dialog(onDismissRequest = { showNaraSettings = false }) {
+                Surface(color = DubbingCard, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
+                    Column(Modifier.padding(20.dp)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("NARA SETTINGS", color = Violet, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
+                                Text("Online voice configuration", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            }
+                            Switch(
+                                checked = naraOnlineMode,
+                                onCheckedChange = {
+                                    naraOnlineMode = it
+                                    switchVoiceMode(it)
+                                    naraPrefs.edit().putBoolean("online_mode", it).apply()
+                                }
+                            )
+                        }
+                        Text(
+                            if (naraOnlineMode) "Nara Online ဖွင့်ထားသည် · Offline voice များ မသုံးပါ" else "Offline mode ဖွင့်ထားသည် · မူရင်း voice ၄ မျိုးသာ",
+                            color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
+                        )
+                        OutlinedTextField(
+                            value = naraProxyUrl,
+                            onValueChange = {
+                                naraProxyUrl = it
+                                naraPrefs.edit().putString("proxy_url", it).apply()
+                            },
+                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                            singleLine = true,
+                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp),
+                            label = { Text("Nara server proxy URL") },
+                            placeholder = { Text("https://your-server.example.com", fontSize = 10.sp) },
+                            supportingText = { Text("API key ကို server မှာပဲထားပါ။ ဥပမာ: https://your-domain.com", fontSize = 8.sp) }
+                        )
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(if (naraMini2Mode) "Model: nara-mini-2 streaming" else "Model: nara-drama-1 WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.weight(1f))
+                            Switch(
+                                checked = naraMini2Mode,
+                                onCheckedChange = {
+                                    naraMini2Mode = it
+                                    naraPrefs.edit().putBoolean("mini2_mode", it).apply()
+                                }
+                            )
+                        }
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = { showNaraSettings = false }) { Text("Close", color = Cyan) }
+                        }
+                    }
+                }
+            }
         }
         if (showVoiceLibrary) {
             Dialog(onDismissRequest = { showVoiceLibrary = false }) {
