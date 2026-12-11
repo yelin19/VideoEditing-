@@ -209,6 +209,8 @@ internal fun DubbingScreen(
     var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
     var naraMini2Mode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mini2_mode", true)) }
     var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
+    var naraMcpMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mcp_mode", false)) }
+    var naraMcpUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("mcp_url", "") ?: "") }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { id ->
@@ -428,7 +430,9 @@ internal fun DubbingScreen(
         val targetDurationMs = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
         if (naraOnlineMode) {
             val proxy = naraProxyUrl.trim()
-            if (proxy.isBlank()) return "Nara proxy URL ကို အရင်ထည့်ပါ"
+            val mcpUrl = naraMcpUrl.trim()
+            if (naraMcpMode && mcpUrl.isBlank()) return "Nara MCP URL ကို Nara settings ထဲ အရင်ထည့်ပါ"
+            if (!naraMcpMode && proxy.isBlank()) return "Nara proxy URL ကို အရင်ထည့်ပါ"
             stopVoicePreview()
             ttsSerial[0] = ttsSerial[0] + 1
             val serial = ttsSerial[0]
@@ -437,8 +441,12 @@ internal fun DubbingScreen(
             val output = File(context.filesDir, "subtitle-voices/${yelinvoiceOutputFileName(index, voice, fingerprint)}")
             ttsProgress[index] = 1
             ttsPhase[index] = "Nara request"
-            val naraClient = NaraAudioClient(proxy)
-            val result = if (naraMini2Mode) {
+            val result = if (naraMcpMode) {
+                NaraMcpAudioClient(mcpUrl).synthesizeToFile(voice, spokenText, rawOutput) { percent ->
+                    ttsProgress[index] = percent.coerceIn(1, 99)
+                    ttsPhase[index] = "MCP speech"
+                }
+            } else if (naraMini2Mode) {
                 NaraAudioClient(proxy).streamMini2ToWav(voice, spokenText, rawOutput) { percent ->
                     ttsProgress[index] = percent.coerceIn(1, 99)
                     ttsPhase[index] = "Mini 2 streaming"
@@ -1351,6 +1359,32 @@ internal fun DubbingScreen(
                             if (naraOnlineMode) "Nara Online ဖွင့်ထားသည် · Offline voice များ မသုံးပါ" else "Offline mode ဖွင့်ထားသည် · မူရင်း voice ၄ မျိုးသာ",
                             color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
                         )
+                        Row(Modifier.fillMaxWidth().padding(top = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Nara MCP connector", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    if (naraMcpMode) "MCP Streamable HTTP · URL ထဲက key ကို local မှာသာ သိမ်းမည်"
+                                    else "REST proxy mode · API key ကို server မှာသာထားမည်",
+                                    color = Color(0xFFA7ACBC), fontSize = 9.sp
+                                )
+                            }
+                            Switch(
+                                checked = naraMcpMode,
+                                onCheckedChange = { naraMcpMode = it }
+                            )
+                        }
+                        if (naraMcpMode) {
+                            OutlinedTextField(
+                                value = naraMcpUrl,
+                                onValueChange = { naraMcpUrl = it },
+                                modifier = Modifier.fillMaxWidth().padding(top = 5.dp),
+                                singleLine = true,
+                                textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 10.sp),
+                                label = { Text("Nara MCP URL") },
+                                placeholder = { Text("https://naraaudio.app/api/mcp/nara_sk_...", fontSize = 9.sp) },
+                                supportingText = { Text("URL ကို APK ထဲ hard-code မလုပ်ပါ။ Key ပေါ်ခဲ့လျှင် Revoke လုပ်ပြီး အသစ်ထည့်ပါ။", fontSize = 8.sp) }
+                            )
+                        }
                         OutlinedTextField(
                             value = naraProxyUrl,
                             onValueChange = {
@@ -1388,7 +1422,9 @@ internal fun DubbingScreen(
                             TextButton(onClick = {
                                 naraPrefs.edit()
                                     .putString("proxy_url", naraProxyUrl.trim())
+                                    .putString("mcp_url", naraMcpUrl.trim())
                                     .putBoolean("online_mode", naraOnlineMode)
+                                    .putBoolean("mcp_mode", naraMcpMode)
                                     .putBoolean("mini2_mode", naraMini2Mode)
                                     .apply()
                                 screenMessage = "Nara settings ကို သိမ်းပြီးပါပြီ။"
