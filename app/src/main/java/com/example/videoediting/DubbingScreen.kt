@@ -1376,6 +1376,18 @@ internal fun DubbingScreen(
                             placeholder = { Text("Paste API key here", fontSize = 9.sp) },
                             supportingText = { Text("ဖုန်း၏ app local storage ထဲမှာသာ သိမ်းမည်။ GitHub/APK source ထဲ မပါပါ။", fontSize = 8.sp) }
                         )
+                        Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
+                            TextButton(onClick = {
+                                naraPrefs.edit().putString("api_key", naraApiKey.trim()).apply()
+                                screenMessage = if (naraApiKey.isBlank()) {
+                                    "Nara API key ကို ဖျက်ပြီးပါပြီ။"
+                                } else {
+                                    "Nara API key ကို ဖုန်းထဲတွင် သိမ်းပြီးပါပြီ။"
+                                }
+                            }) {
+                                Text("Save API key", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                            }
+                        }
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(if (naraMini2Mode) "Model: nara-mini-2 streaming" else "Model: nara-drama-1 WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.weight(1f))
                             Switch(
