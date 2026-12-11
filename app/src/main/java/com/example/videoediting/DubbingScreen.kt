@@ -45,6 +45,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.GraphicEq
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -89,6 +90,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -876,8 +878,10 @@ internal fun DubbingScreen(
                 Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
                 Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             }
-            TextButton(onClick = { showNaraSettings = true }) { Text("Nara settings", color = Violet, fontSize = 10.sp) }
-            TextButton(onClick = { showVoiceLibrary = true }) { Text("Voice library", color = Cyan, fontSize = 10.sp) }
+            IconButton(onClick = { showNaraSettings = true }) {
+                Icon(Icons.Default.Settings, contentDescription = "Nara API settings", tint = Violet)
+            }
+            TextButton(onClick = { showVoiceLibrary = true }) { Text("Offline voices", color = Cyan, fontSize = 10.sp) }
             val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
                 publishVoicePaths()
@@ -1355,6 +1359,7 @@ internal fun DubbingScreen(
                             onValueChange = { naraApiKey = it },
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
                             textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 10.sp),
                             label = { Text("Nara REST API key (nara_sk_...)") },
                             placeholder = { Text("Paste API key here", fontSize = 9.sp) },
@@ -1398,14 +1403,14 @@ internal fun DubbingScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("yelin voice", color = Color(0xFF4E5D8F), fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                                Text("OFFLINE LIBRARY", color = Color(0xFF72788C), fontSize = 9.sp, letterSpacing = 1.6.sp, fontWeight = FontWeight.Bold)
+                                Text("OFFLINE VOICE DOWNLOADS", color = Color(0xFF72788C), fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold)
                             }
                             TextButton(onClick = { showVoiceLibrary = false }) { Text("Close", color = Color(0xFF4E5D8F)) }
                         }
                         Spacer(Modifier.height(18.dp))
-                        Text("Download a voice once. Use it offline whenever you need it.", color = Color(0xFF242632), fontSize = 17.sp, lineHeight = 23.sp)
+                        Text("မူရင်း offline voice ၄ မျိုးကို ဒီနေရာကနေ download လုပ်ပါ။ တစ်ကြိမ် download လုပ်ပြီးရင် internet မရှိဘဲ အသုံးပြုနိုင်ပါတယ်။", color = Color(0xFF242632), fontSize = 16.sp, lineHeight = 23.sp)
                         Spacer(Modifier.height(18.dp))
-                        Text("VOICE PACKS", color = Color(0xFF6B7390), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                        Text("ORIGINAL 4 VOICE PACKS", color = Color(0xFF6B7390), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
                         Spacer(Modifier.height(4.dp))
                         Column(Modifier.verticalScroll(rememberScrollState()).weight(1f)) {
                             YelinvoiceVoicePacks.forEach { pack ->
