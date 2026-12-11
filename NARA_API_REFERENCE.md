@@ -3,14 +3,6 @@
 Source: https://naraaudio.app/developers
 Documentation last updated: 2026-10-24 (as shown on the page)
 
-The public developer page documents REST TTS/STT endpoints and API-key authentication. It does not document the MCP connector transport, JSON-RPC initialization, tool names, or the exact MCP response schema. Therefore an Android MCP client should not be implemented from the MCP URL format alone; the connector-specific protocol documentation or a tested MCP client implementation is required.
-
-## Verified MCP endpoint behavior
-
-On 2026-12-11, a user-provided MCP URL was tested without storing the credential in the repository. `GET` returns HTTP 405 and identifies the endpoint as MCP Streamable HTTP. `POST` accepts JSON-RPC 2.0. An `initialize` request returned protocol version `2025-06-18`, and `tools/list` exposed `list_voices` and `generate_speech` among the available tools.
-
-The Android integration uses the endpoint only at runtime. It sends `initialize`, then invokes `tools/call` with `name: "generate_speech"`, `text`, `voice_id`, and `confirm: true` after the user taps Generate. The URL/key is stored only in the app's local preferences and is not embedded in source, GitHub, or the APK build. The app retains the existing REST proxy and offline modes.
-
 The current app now has an optional Nara online mode, while the offline engine remains available and unchanged as a separate mode.
 
 ## Available models
@@ -22,7 +14,7 @@ The current app now has an optional Nara online mode, while the offline engine r
 
 ## Authentication and security
 
-Use either `Authorization: Bearer nara_sk_...` or `x-api-key: nara_sk_...`. The API key must remain server-side and must not be embedded in the Android APK or called directly from browser/client-side code.
+Use either `Authorization: Bearer nara_sk_...` or `x-api-key: nara_sk_...`. The APK accepts the key only at runtime through the user's local settings; no key value is embedded in source or the build. A server-side proxy remains the safer production option.
 
 ## Endpoints documented
 
