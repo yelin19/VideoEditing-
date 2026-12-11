@@ -874,10 +874,7 @@ internal fun DubbingScreen(
             IconButton(onClick = {
                 onBack()
             }, interactionSource = backInteraction, modifier = backSnappy) { Icon(Icons.Default.ArrowBack, "Back", tint = Color.White) }
-            Column(Modifier.weight(1f)) {
-                Text("VOICE DUBBING", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.5.sp)
-                Text("Subtitle & Voice Editor", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
-            }
+            Spacer(Modifier.weight(1f))
             IconButton(onClick = { showNaraSettings = true }) {
                 Icon(Icons.Default.Settings, contentDescription = "Nara API settings", tint = Violet)
             }
@@ -1401,17 +1398,10 @@ internal fun DubbingScreen(
                 Surface(color = Color(0xFFF8F7F3), shape = RoundedCornerShape(24.dp), modifier = Modifier.fillMaxWidth().fillMaxHeight(.92f)) {
                     Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 18.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Column(Modifier.weight(1f)) {
-                                Text("yelin voice", color = Color(0xFF4E5D8F), fontSize = 25.sp, fontWeight = FontWeight.Bold)
-                                Text("OFFLINE VOICE DOWNLOADS", color = Color(0xFF72788C), fontSize = 9.sp, letterSpacing = 1.2.sp, fontWeight = FontWeight.Bold)
-                            }
+                            Spacer(Modifier.weight(1f))
                             TextButton(onClick = { showVoiceLibrary = false }) { Text("Close", color = Color(0xFF4E5D8F)) }
                         }
-                        Spacer(Modifier.height(18.dp))
-                        Text("မူရင်း offline voice ၄ မျိုးကို ဒီနေရာကနေ download လုပ်ပါ။ တစ်ကြိမ် download လုပ်ပြီးရင် internet မရှိဘဲ အသုံးပြုနိုင်ပါတယ်။", color = Color(0xFF242632), fontSize = 16.sp, lineHeight = 23.sp)
-                        Spacer(Modifier.height(18.dp))
-                        Text("ORIGINAL 4 VOICE PACKS", color = Color(0xFF6B7390), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.1.sp)
-                        Spacer(Modifier.height(4.dp))
+                        Spacer(Modifier.height(10.dp))
                         Column(Modifier.verticalScroll(rememberScrollState()).weight(1f)) {
                             YelinvoiceVoicePacks.forEach { pack ->
                                 val progress = downloadingVoices[pack.id]
@@ -1419,7 +1409,7 @@ internal fun DubbingScreen(
                                 val resumable = resumableVoices[pack.id] == true
                                 Row(Modifier.fillMaxWidth().padding(vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(pack.displayName, color = Color(0xFF242632), fontSize = 20.sp)
+                                        Text(pack.displayName, color = Color(0xFF242632), fontSize = 13.sp)
                                         Text(if (installed) "Installed · Ready offline" else "${pack.sizeLabel} · ${YelinvoiceVoiceOptions.count { it.packId == pack.id }} styles", color = Color(0xFF5F6473), fontSize = 12.sp)
                                     }
                                     when {
