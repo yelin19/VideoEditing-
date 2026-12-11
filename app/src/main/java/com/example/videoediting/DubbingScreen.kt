@@ -441,6 +441,7 @@ internal fun DubbingScreen(
             val output = File(context.filesDir, "subtitle-voices/${yelinvoiceOutputFileName(index, voice, fingerprint)}")
             ttsProgress[index] = 1
             ttsPhase[index] = "Nara request"
+            val naraClient = NaraAudioClient(proxy)
             val result = if (naraMcpMode) {
                 NaraMcpAudioClient(mcpUrl).synthesizeToFile(voice, spokenText, rawOutput) { percent ->
                     ttsProgress[index] = percent.coerceIn(1, 99)
