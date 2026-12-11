@@ -147,6 +147,27 @@ private val TimelineTrack = Color(0xFF30364A)
 private val Cyan = Color(0xFF62E8FF)
 private val Violet = Color(0xFFB887FF)
 private fun voiceDisplayName(id: String): String = yelinvoiceDisplayName(id)
+private fun defaultVoiceForSpeaker(speaker: SpeakerType, online: Boolean): String = if (online) {
+    when (speaker) {
+        SpeakerType.LEAD_MALE -> "kyaw-zaw"
+        SpeakerType.SUPPORTING_MALE -> "ko-lwin"
+        SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE, SpeakerType.WOMAN -> "nadi"
+        SpeakerType.CHILD_BOY -> "tharthar"
+        SpeakerType.CHILD_GIRL, SpeakerType.CHILD -> "meemee"
+        SpeakerType.ELDERLY -> "u-hla-than"
+        else -> "kyaw-zaw"
+    }
+} else {
+    when (speaker) {
+        SpeakerType.LEAD_MALE, SpeakerType.MAN -> "ko-banyar"
+        SpeakerType.SUPPORTING_MALE -> "htet-myat"
+        SpeakerType.LEAD_FEMALE, SpeakerType.SUPPORTING_FEMALE, SpeakerType.WOMAN -> "thazin"
+        SpeakerType.CHILD_BOY -> "htet-myat"
+        SpeakerType.CHILD_GIRL, SpeakerType.CHILD -> "shoon"
+        SpeakerType.ELDERLY -> "htet-myat"
+        else -> "shoon"
+    }
+}
 private fun cuesForSpeaker(cues: List<SubtitleCue>, speaker: SpeakerType): List<Int> =
     cues.indices.filter { cues[it].speaker == speaker }
 
@@ -186,24 +207,19 @@ internal fun DubbingScreen(
     val voiceTrimStarts = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
-            putAll(initialVoiceSelections.filterValues(::isYelinvoiceSelectableVoice))
+            putAll(initialVoiceSelections.filterValues { id ->
+                if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
+            })
         }
     }
     val speakerVoices = remember {
         mutableStateMapOf<SpeakerType, String>().apply {
-            put(SpeakerType.LEAD_MALE, "thura")
-            put(SpeakerType.SUPPORTING_MALE, "zeya")
-            put(SpeakerType.LEAD_FEMALE, "thida")
-            put(SpeakerType.SUPPORTING_FEMALE, "khin-nwe")
-            put(SpeakerType.MAN, "thura")
-            put(SpeakerType.WOMAN, "thida")
-            put(SpeakerType.CHILD_BOY, "phoe-kyi")
-            put(SpeakerType.CHILD_GIRL, "cho-cho")
-            put(SpeakerType.CHILD, "mya-mya")
-            put(SpeakerType.ELDERLY, "bhone-myint")
+            SpeakerType.entries.forEach { speaker -> put(speaker, defaultVoiceForSpeaker(speaker, naraOnlineMode)) }
             SpeakerType.entries.forEach { speaker ->
                 cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
-                    initialVoiceSelections[index]?.takeIf(::isYelinvoiceSelectableVoice)?.let { put(speaker, it) }
+                    initialVoiceSelections[index]?.takeIf { id ->
+                        if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
+                    }?.let { put(speaker, it) }
                 }
             }
         }
@@ -211,7 +227,9 @@ internal fun DubbingScreen(
     // Master voice used only by the All Generate action. Selecting Thazin here
     // must make every subtitle use Thazin for that batch.
     val allGenerateVoice = remember {
-        mutableStateOf(initialVoiceSelections[0]?.takeIf { isYelinvoiceSelectableVoice(it) } ?: "khin-nwe")
+        mutableStateOf(initialVoiceSelections[0]?.takeIf { id ->
+            if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
+        } ?: defaultVoiceForSpeaker(initialCues.firstOrNull()?.speaker ?: SpeakerType.UNKNOWN, naraOnlineMode))
     }
     val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
@@ -247,6 +265,10 @@ internal fun DubbingScreen(
     val ttsPhase = remember { mutableStateMapOf<Int, String>() }
     val nativeEngineHolder = remember { mutableStateOf<NativeYelinvoiceEngine?>(null) }
     val nativeEngineVoice = remember { mutableStateOf("") }
+    val naraPrefs = remember(context) { context.getSharedPreferences("nara_audio", android.content.Context.MODE_PRIVATE) }
+    var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
+    var naraMini2Mode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mini2_mode", true)) }
+    var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
     var webViewGeneration by remember { mutableIntStateOf(0) }
     val pronunciationRules = remember(context) {
         mutableStateOf(PronunciationDictionary.readUtf8(File(context.filesDir, "pronunciation-dictionary.txt")))
@@ -279,7 +301,9 @@ internal fun DubbingScreen(
             YelinvoiceVoicePacks.forEach { put(it.id, isYelinvoiceVoiceInstalled(context, it.id)) }
         }
     }
-    fun isVoiceInstalled(voice: String): Boolean = installedVoices[yelinvoicePackId(voice)] == true
+    fun isVoiceInstalled(voice: String): Boolean =
+        if (naraOnlineMode && isNaraSelectableVoice(voice)) true
+        else installedVoices[yelinvoicePackId(voice)] == true
     val resumableVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
             YelinvoiceVoicePacks.forEach { put(it.id, hasYelinvoiceVoicePackPartial(context, it.id)) }
@@ -311,6 +335,16 @@ internal fun DubbingScreen(
 
     fun publishVoiceSpeeds() {
         onVoiceSpeedsChange(voiceSpeeds.toMap())
+    }
+
+    fun switchVoiceMode(online: Boolean) {
+        cues.indices.forEach { index ->
+            val role = cues[index].speaker
+            val voice = defaultVoiceForSpeaker(role, online)
+            voiceSelections[index] = voice
+            if (role != SpeakerType.UNKNOWN) speakerVoices[role] = voice
+        }
+        publishVoiceSelections()
     }
 
     fun downloadVoicePack(voice: String) {
@@ -385,11 +419,54 @@ internal fun DubbingScreen(
     suspend fun runVoiceCue(index: Int, forcedVoice: String? = null): String? {
         val cue = cues.getOrNull(index) ?: return "Subtitle မတွေ့ပါ"
         if (cue.text.isBlank()) return "စာသားမရှိပါ"
-        val voice = forcedVoice ?: voiceSelections[index] ?: "khin-nwe"
-        if (!isVoiceInstalled(voice)) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
+        val voice = forcedVoice ?: voiceSelections[index] ?: "shoon"
+        if (!naraOnlineMode && !isVoiceInstalled(voice)) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
         val speed = voiceSpeeds[index] ?: 1f
         val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
         val targetDurationMs = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
+        if (naraOnlineMode) {
+            val proxy = naraProxyUrl.trim()
+            if (proxy.isBlank()) return "Nara proxy URL ကို အရင်ထည့်ပါ"
+            stopVoicePreview()
+            ttsSerial[0] = ttsSerial[0] + 1
+            val serial = ttsSerial[0]
+            val fingerprint = voiceGenerationFingerprint(cue, spokenText, voice, speed)
+            val rawOutput = File(context.cacheDir, "nara-$serial.wav")
+            val output = File(context.filesDir, "subtitle-voices/${yelinvoiceOutputFileName(index, voice, fingerprint)}")
+            ttsProgress[index] = 1
+            ttsPhase[index] = "Nara request"
+            val naraClient = NaraAudioClient(proxy)
+            val result = if (naraMini2Mode) {
+                NaraAudioClient(proxy).streamMini2ToWav(voice, spokenText, rawOutput) { percent ->
+                    ttsProgress[index] = percent.coerceIn(1, 99)
+                    ttsPhase[index] = "Mini 2 streaming"
+                }
+            } else {
+                naraClient.synthesizeToFile(voice, spokenText, rawOutput) { percent ->
+                    ttsProgress[index] = percent.coerceIn(1, 99)
+                    ttsPhase[index] = "Nara rendering"
+                }
+            }
+            result.getOrElse { error -> rawOutput.delete(); return error.message ?: "Nara voice မအောင်မြင်ပါ" }
+            return try {
+                ttsPhase[index] = "Saving"
+                val fitted = withContext(Dispatchers.IO) { fitWavToSubtitleDuration(rawOutput.readBytes(), targetDurationMs, 0, 24_000) }
+                withContext(Dispatchers.IO) { output.parentFile?.mkdirs(); output.writeBytes(fitted.bytes) }
+                voicePaths[index]?.let { old -> if (old != output.absolutePath) File(old).delete() }
+                voicePaths[index] = output.absolutePath
+                voiceOffsets[index] = 0L
+                voiceTrimStarts[index] = 0L
+                voiceTrimDurations[index] = fitted.durationMs.coerceAtLeast(MIN_CLIP_MS)
+                publishVoicePaths(); publishVoiceOffsets(); publishVoiceTrimStarts(); publishVoiceTrimDurations()
+                ttsProgress[index] = 100
+                ttsPhase[index] = "Nara completed"
+                null
+            } catch (error: Throwable) {
+                error.message ?: "Nara WAV ကို သိမ်း၍မရပါ"
+            } finally {
+                rawOutput.delete()
+            }
+        }
         var webView = ttsWebViewHolder.value
         var waited = 0
         while (webView == null && waited < 30_000) {
@@ -488,23 +565,23 @@ internal fun DubbingScreen(
     }
 
     fun generateOfflineVoice(index: Int) {
-        val voice = voiceSelections[index] ?: "khin-nwe"
+        val voice = voiceSelections[index] ?: "shoon"
         if (cues.getOrNull(index)?.text.isNullOrBlank()) {
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
             return
         }
-        if (!isVoiceInstalled(voice)) {
+        if (!naraOnlineMode && !isVoiceInstalled(voice)) {
             downloadVoicePack(voice)
             screenMessage = "${voiceDisplayName(voice)} voice pack ကို အရင် download လုပ်ပါ။"
             return
         }
         cancelVoiceJob()
         ttsBusy = true
-        screenMessage = "Subtitle ${index + 1} အတွက် offline voice ဖန်တီးနေပါသည်…"
+        screenMessage = "Subtitle ${index + 1} အတွက် ${if (naraOnlineMode) "Nara online" else "offline"} voice ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
             val error = runVoiceCue(index)
             ttsBusy = false
-            screenMessage = if (error == null) "Subtitle ${index + 1} အတွက် ${voiceDisplayName(voice)} offline voice ကို သိမ်းပြီးပါပြီ။"
+            screenMessage = if (error == null) "Subtitle ${index + 1} အတွက် ${voiceDisplayName(voice)} ${if (naraOnlineMode) "Nara online" else "offline"} voice ကို သိမ်းပြီးပါပြီ။"
             else "Subtitle ${index + 1} မအောင်မြင်ပါ: $error"
         }
     }
@@ -519,11 +596,11 @@ internal fun DubbingScreen(
             .flatMap { speaker -> cues.indices.filter { cues[it].speaker == speaker } }
         val indices = orderedIndices.ifEmpty { cues.indices.toList() }
         val requestedVoices = indices.associateWith { index ->
-            speakerVoices[cues[index].speaker] ?: voiceSelections[index] ?: "khin-nwe"
+            speakerVoices[cues[index].speaker] ?: voiceSelections[index] ?: "shoon"
         }
         val selectedVoiceIds = requestedVoices.values.distinct()
         val mixedVoices = selectedVoiceIds.size > 1
-        val missing = selectedVoiceIds.filter { !isVoiceInstalled(it) }
+        val missing = if (naraOnlineMode) emptyList() else selectedVoiceIds.filter { !isVoiceInstalled(it) }
         if (missing.isNotEmpty()) {
             missing.forEach { downloadVoicePack(it) }
             screenMessage = "လိုအပ်တဲ့ ${missing.joinToString(", ") { voiceDisplayName(it) }} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
@@ -533,7 +610,7 @@ internal fun DubbingScreen(
         fun hasCompletedRequestedVoice(index: Int): Boolean {
             val path = voicePaths[index] ?: return false
             val file = File(path)
-            val requestedVoice = requestedVoices[index] ?: "khin-nwe"
+            val requestedVoice = requestedVoices[index] ?: "shoon"
             val cue = cues[index]
             val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
             val speed = voiceSpeeds[index] ?: 1f
@@ -565,7 +642,7 @@ internal fun DubbingScreen(
             val failures = ArrayList<String>()
             var done = completedIndices.size
             for (index in pendingIndices) {
-                val error = runVoiceCue(index, forcedVoice = requestedVoices[index] ?: "khin-nwe")
+                val error = runVoiceCue(index, forcedVoice = requestedVoices[index] ?: "shoon")
                 if (error == null) {
                     done++
                     ttsDoneCount.intValue = done
@@ -578,7 +655,7 @@ internal fun DubbingScreen(
             ttsBusy = false
             ttsAllModeHolder.value = false
             ttsJobHolder.value = null
-            screenMessage = if (failures.isEmpty()) "Subtitle အားလုံး ($done ခု) အတွက် offline voice ဖန်တီးပြီးပါပြီ။"
+            screenMessage = if (failures.isEmpty()) "Subtitle အားလုံး ($done ခု) အတွက် ${if (naraOnlineMode) "Nara online" else "offline"} voice ဖန်တီးပြီးပါပြီ။"
             else "အောင်မြင် $done ခု၊ မအောင်မြင် ${failures.size} ခု: " + failures.joinToString(", ")
         }
     }
@@ -973,6 +1050,56 @@ internal fun DubbingScreen(
         } else {
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
             val selectedCue = cues[safeIndex]
+            Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Voice engine", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            if (naraOnlineMode) "Nara online · API key ကို server မှာပဲထားပါ" else "Yelinvoice offline · original voices ၄ မျိုး",
+                            color = Color(0xFFA7ACBC), fontSize = 9.sp
+                        )
+                    }
+                    Switch(
+                        checked = naraOnlineMode,
+                        onCheckedChange = {
+                            naraOnlineMode = it
+                            switchVoiceMode(it)
+                            naraPrefs.edit().putBoolean("online_mode", it).apply()
+                        }
+                    )
+                }
+                if (naraOnlineMode) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Nara model", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                            Text(
+                                if (naraMini2Mode) "nara-mini-2 · streaming PCM → WAV" else "nara-drama-1 · rendered WAV",
+                                color = Color(0xFFA7ACBC), fontSize = 9.sp
+                            )
+                        }
+                        Switch(
+                            checked = naraMini2Mode,
+                            onCheckedChange = {
+                                naraMini2Mode = it
+                                naraPrefs.edit().putBoolean("mini2_mode", it).apply()
+                            }
+                        )
+                    }
+                    OutlinedTextField(
+                        value = naraProxyUrl,
+                        onValueChange = {
+                            naraProxyUrl = it
+                            naraPrefs.edit().putString("proxy_url", it).apply()
+                        },
+                        modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
+                        singleLine = true,
+                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp),
+                        label = { Text("Nara server proxy URL") },
+                        placeholder = { Text("https://your-server.example.com", fontSize = 10.sp) },
+                        supportingText = { Text("Server က /api/v1/text-to-speech/{voice_id} ကို Nara သို့ forward လုပ်ရပါမယ်", fontSize = 8.sp) }
+                    )
+                }
+            }
             Row(
                 Modifier
                     .fillMaxWidth()
@@ -1038,6 +1165,7 @@ internal fun DubbingScreen(
             }
             SpeakerVoiceAssignments(
                 cues = cues,
+                onlineMode = naraOnlineMode,
                 speakerVoices = speakerVoices.toMap(),
                 installedVoices = installedVoices.toMap(),
                 resumableVoices = resumableVoices.toMap(),
@@ -1050,12 +1178,14 @@ internal fun DubbingScreen(
                 },
                 onDownloadVoice = { voice -> downloadVoicePack(voice) }
             )
-            VoicePackDownloadManager(
-                installedVoices = installedVoices.toMap(),
-                resumableVoices = resumableVoices.toMap(),
-                downloadingVoices = downloadingVoices.toMap(),
-                onDownloadVoice = { voice -> downloadVoicePack(voice) }
-            )
+            if (!naraOnlineMode) {
+                VoicePackDownloadManager(
+                    installedVoices = installedVoices.toMap(),
+                    resumableVoices = resumableVoices.toMap(),
+                    downloadingVoices = downloadingVoices.toMap(),
+                    onDownloadVoice = { voice -> downloadVoicePack(voice) }
+                )
+            }
             Row(
                 Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp),
                 verticalAlignment = Alignment.CenterVertically
@@ -1081,9 +1211,10 @@ internal fun DubbingScreen(
                 generating = ttsBusy && ttsTargetHolder.value == safeIndex,
                 generationProgress = ttsProgress[safeIndex] ?: 0,
                 generationPhase = ttsPhase[safeIndex].orEmpty(),
-                selectedVoice = voiceSelections[safeIndex] ?: "khin-nwe",
-                voicePackInstalled = isVoiceInstalled(voiceSelections[safeIndex] ?: "khin-nwe"),
-                voiceDownloadProgress = downloadingVoices[yelinvoicePackId(voiceSelections[safeIndex] ?: "khin-nwe")],
+                selectedVoice = voiceSelections[safeIndex] ?: "shoon",
+                onlineMode = naraOnlineMode,
+                voicePackInstalled = isVoiceInstalled(voiceSelections[safeIndex] ?: "shoon"),
+                voiceDownloadProgress = downloadingVoices[yelinvoicePackId(voiceSelections[safeIndex] ?: "shoon")],
                 speed = voiceSpeeds[safeIndex] ?: 1f,
                 onTextChange = { index, text ->
                     stopVoicePreview()
@@ -1104,7 +1235,7 @@ internal fun DubbingScreen(
                         if (speaker != SpeakerType.UNKNOWN) speakerVoices[speaker] = voice
                     }
                     publishVoiceSelections()
-                    if (!isVoiceInstalled(voice)) downloadVoicePack(voice)
+                    if (!naraOnlineMode && !isVoiceInstalled(voice)) downloadVoicePack(voice)
                 },
                 onVoiceMenuOpen = {
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
@@ -2011,6 +2142,7 @@ private fun extractWaveformPeaks(file: File, peaksPerSecond: Int): FloatArray {
 @Composable
 private fun SpeakerVoiceAssignments(
     cues: List<SubtitleCue>,
+    onlineMode: Boolean,
     speakerVoices: Map<SpeakerType, String>,
     installedVoices: Map<String, Boolean>,
     resumableVoices: Map<String, Boolean>,
@@ -2049,7 +2181,7 @@ private fun SpeakerVoiceAssignments(
         if (assignmentsExpanded) speakers.forEach { speaker ->
             var expanded by remember { mutableStateOf(false) }
             val count = cues.count { it.speaker == speaker }
-            val selected = speakerVoices[speaker] ?: "khin-nwe"
+            val selected = speakerVoices[speaker] ?: "shoon"
             Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 OutlinedButton(
                     onClick = { expanded = true },
@@ -2064,19 +2196,19 @@ private fun SpeakerVoiceAssignments(
                     }
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
-                    YelinvoiceVoiceOptions.forEach { option ->
-                        val pack = YelinvoiceVoicePacks.first { it.id == option.packId }
+                    availableVoiceOptions(onlineMode).forEach { option ->
+                        val pack = YelinvoiceVoicePacks.firstOrNull { it.id == option.packId }
                         DropdownMenuItem(
                             text = {
                                 Column {
                                     Text(if (selected == option.id) "✓ ${option.displayName}" else option.displayName, color = if (selected == option.id) Cyan else Color.White, fontSize = 11.sp)
-                                    Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                                    Text(if (pack == null) "Nara online voice ID" else pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
                                 }
                             },
                             onClick = {
                                 expanded = false
                                 onSpeakerVoiceChange(speaker, option.id)
-                                if (installedVoices[option.packId] != true) onDownloadVoice(option.id)
+                                if (pack != null && installedVoices[option.packId] != true) onDownloadVoice(option.id)
                             }
                         )
                     }
@@ -2155,7 +2287,7 @@ private fun AllSubtitleVoicePicker(
     Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
         var allVoiceMenuExpanded by remember { mutableStateOf(false) }
         val allSelectedVoice = YelinvoiceVoices.firstOrNull { voice ->
-            cues.indices.all { (selectedVoices[it] ?: "khin-nwe") == voice }
+            cues.indices.all { (selectedVoices[it] ?: "shoon") == voice }
         }
         Box(Modifier.fillMaxWidth().padding(top = 3.dp)) {
             Button(
@@ -2227,6 +2359,7 @@ private fun SubtitleVoiceCard(
     generationProgress: Int,
     generationPhase: String,
     selectedVoice: String,
+    onlineMode: Boolean,
     voicePackInstalled: Boolean,
     voiceDownloadProgress: Float?,
     speed: Float,
@@ -2278,7 +2411,7 @@ private fun SubtitleVoiceCard(
                 )
             }
             DropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
-                YelinvoiceVoices.forEach { voice ->
+                availableVoiceIds(onlineMode).forEach { voice ->
                     DropdownMenuItem(
                         text = { Text(voiceDisplayName(voice)) },
                         onClick = { voiceMenuExpanded = false; onVoiceChange(index, voice) }
