@@ -207,7 +207,7 @@ internal fun DubbingScreen(
     val voiceTrimStarts = remember { mutableStateMapOf<Int, Long>().apply { putAll(initialVoiceTrimStarts) } }
     val naraPrefs = remember(context) { context.getSharedPreferences("nara_audio", android.content.Context.MODE_PRIVATE) }
     var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
-    var naraMini2Mode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("mini2_mode", true)) }
+    val naraMini2Mode = true
     var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
     var naraApiKey by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("api_key", "") ?: "") }
     val voiceSelections = remember {
@@ -1060,7 +1060,7 @@ internal fun DubbingScreen(
                     Column(Modifier.weight(1f)) {
                         Text("Voice engine", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (naraOnlineMode) "Nara online · API key ကို server မှာပဲထားပါ" else "Yelinvoice offline · original voices ၄ မျိုး",
+                            if (naraOnlineMode) "Nara Mini 2 online · API key Save လုပ်ပါ" else "Yelinvoice offline · original voices ၄ မျိုး",
                             color = Color(0xFFA7ACBC), fontSize = 9.sp
                         )
                     }
@@ -1074,22 +1074,6 @@ internal fun DubbingScreen(
                     )
                 }
                 if (naraOnlineMode) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Nara model", color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold)
-                            Text(
-                                if (naraMini2Mode) "nara-mini-2 · streaming PCM → WAV" else "nara-drama-1 · rendered WAV",
-                                color = Color(0xFFA7ACBC), fontSize = 9.sp
-                            )
-                        }
-                        Switch(
-                            checked = naraMini2Mode,
-                            onCheckedChange = {
-                                naraMini2Mode = it
-                                naraPrefs.edit().putBoolean("mini2_mode", it).apply()
-                            }
-                        )
-                    }
                     OutlinedTextField(
                         value = naraProxyUrl,
                         onValueChange = {
@@ -1388,26 +1372,8 @@ internal fun DubbingScreen(
                                 Text("Save API key", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
                             }
                         }
-                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(if (naraMini2Mode) "Model: nara-mini-2 streaming" else "Model: nara-drama-1 WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.weight(1f))
-                            Switch(
-                                checked = naraMini2Mode,
-                                onCheckedChange = {
-                                    naraMini2Mode = it
-                                    naraPrefs.edit().putBoolean("mini2_mode", it).apply()
-                                }
-                            )
-                        }
-                        Text("NARA VOICE IDS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp, modifier = Modifier.padding(top = 10.dp))
-                        NaraVoiceGroups.forEach { (title, ids) ->
-                            val names = ids.mapNotNull { id -> naraVoiceOption(id)?.displayName?.substringBefore(" ·") }
-                            Text(title, color = Color.White, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 5.dp))
-                            Text(
-                                names.zip(ids).joinToString(" · ") { (name, id) -> "$name ($id)" },
-                                color = Color(0xFFA7ACBC), fontSize = 9.sp, lineHeight = 13.sp
-                            )
-                        }
-                        Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး အထက်ပါ ID များထဲမှ ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 9.sp, modifier = Modifier.padding(top = 7.dp))
+                        Text("Model: nara-mini-2 · streaming PCM → WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp))
+                        Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး Nara voice ကို ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 9.sp, modifier = Modifier.padding(top = 10.dp))
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 naraPrefs.edit()
