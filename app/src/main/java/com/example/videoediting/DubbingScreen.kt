@@ -251,7 +251,8 @@ internal fun DubbingScreen(
     var showVoiceLibrary by remember { mutableStateOf(false) }
     var showNaraSettings by remember { mutableStateOf(false) }
     var subtitleSeekRequestKey by remember { mutableIntStateOf(0) }
-    var showVoiceTimeline by remember { mutableStateOf(true) }
+    // Keep the subtitle voice card reachable on small screens; the timeline can be shown on demand.
+    var showVoiceTimeline by remember { mutableStateOf(false) }
     var muteOriginal by remember(initialMuteOriginal) { mutableStateOf(initialMuteOriginal) }
     var ttsBusy by remember { mutableStateOf(false) }
     val ttsTargetHolder = remember { mutableStateOf(-1) }
@@ -2253,6 +2254,7 @@ private fun SpeakerVoiceAssignments(
                 ) {
                     Text("${displayLabels[speaker] ?: speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
                     when {
+                        onlineMode && isNaraSelectableVoice(selected) -> Text("Nara ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
                         installedVoices[yelinvoicePackId(selected)] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
                         downloadingVoices[yelinvoicePackId(selected)] != null -> Text("${((downloadingVoices[yelinvoicePackId(selected)] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
                         else -> Text("Download", color = Color(0xFFFFD27D), fontSize = 9.sp)
