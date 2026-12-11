@@ -1319,7 +1319,7 @@ internal fun DubbingScreen(
         if (showNaraSettings) {
             Dialog(onDismissRequest = { showNaraSettings = false }) {
                 Surface(color = DubbingCard, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                    Column(Modifier.padding(20.dp)) {
+                    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("NARA SETTINGS", color = Violet, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
@@ -1376,6 +1376,19 @@ internal fun DubbingScreen(
                         }
                         Text("Model: nara-mini-2 · streaming PCM → WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp))
                         Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး Nara voice ကို ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 9.sp, modifier = Modifier.padding(top = 10.dp))
+                        Text("NARA VOICE LIST", color = Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
+                        NaraVoiceGroups.forEach { (groupName, voiceIds) ->
+                            Text(groupName, color = Color(0xFFA7ACBC), fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp))
+                            voiceIds.forEach { voiceId ->
+                                val voice = naraVoiceOption(voiceId)
+                                Text(
+                                    "${voice?.displayName ?: voiceId}  ·  ID: $voiceId",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier.padding(start = 8.dp, top = 2.dp)
+                                )
+                            }
+                        }
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 naraPrefs.edit()
