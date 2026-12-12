@@ -30,7 +30,12 @@ import android.widget.ImageView
 import android.widget.Toast
 import android.util.Log
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.core.view.WindowCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
@@ -237,6 +242,7 @@ private data class EditorPreset(
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        WindowCompat.setDecorFitsSystemWindows(window, false)
         window.statusBarColor = AndroidColor.rgb(12, 15, 23)
         window.navigationBarColor = AndroidColor.rgb(12, 15, 23)
         setContent {
@@ -264,6 +270,7 @@ class MainActivity : ComponentActivity() {
 }
 
 @Composable
+@kotlin.OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 private fun EditorScreen() {
     val context = LocalContext.current
     val density = LocalDensity.current
@@ -575,23 +582,36 @@ private fun EditorScreen() {
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Background).padding(horizontal = 14.dp, vertical = 8.dp)) {
-        Row(
-            Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(Color(0xFF171B26))
-                .border(1.dp, Color(0xFF2B3344), RoundedCornerShape(16.dp)).padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("VIDEO STUDIO", color = Accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 2.sp)
-                Text("Make it yours.", color = Color.White, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+    BackHandler(enabled = showDubbingScreen) { showDubbingScreen = false }
+    val imeVisible = WindowInsets.isImeVisible
+    var editorTab by rememberSaveable { mutableIntStateOf(0) }
+    val settingsScroll = rememberScrollState()
+    LaunchedEffect(editorTab) { settingsScroll.scrollTo(0) }
+
+    Column(Modifier.fillMaxSize().background(Background).systemBarsPadding().imePadding().padding(horizontal = 12.dp, vertical = 6.dp)) {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
+            val (videoBtnInteraction, videoBtnSnappy) = rememberSnappyButton()
+            Button(
+                onClick = { videoPicker.launch(arrayOf("video/*")) },
+                interactionSource = videoBtnInteraction,
+                modifier = videoBtnSnappy.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) {
+                Icon(Icons.Default.Movie, null); Spacer(Modifier.width(8.dp))
+                Text(if (videoUri == null) "Choose a video" else "Change video", fontWeight = FontWeight.SemiBold, maxLines = 1)
             }
             val (dubbingInteraction, dubbingSnappy) = rememberSnappyButton()
-            OutlinedButton(onClick = { showDubbingScreen = true }, interactionSource = dubbingInteraction, contentPadding = PaddingValues(horizontal = 10.dp, vertical = 0.dp), modifier = dubbingSnappy.height(34.dp)) {
-                Text("Voice Dubbing", color = Color.White, fontSize = 11.sp)
-            }
+            OutlinedButton(
+                onClick = { showDubbingScreen = true },
+                interactionSource = dubbingInteraction,
+                modifier = dubbingSnappy.weight(1f).height(48.dp),
+                shape = RoundedCornerShape(14.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp)
+            ) { Text("Voice Dubbing", color = Color.White, fontSize = 14.sp, maxLines = 1) }
         }
         Spacer(Modifier.height(4.dp))
-        BoxWithConstraints(Modifier.fillMaxWidth().weight(1.05f).padding(top = 4.dp, bottom = 2.dp)) {
+        BoxWithConstraints(Modifier.fillMaxWidth().weight(if (imeVisible) 0.45f else 0.95f).padding(vertical = 2.dp)) {
             val previewWidth = minOf(maxWidth, maxHeight * 9f / 16f)
             val previewHeight = previewWidth * 16f / 9f
             Box(Modifier.width(previewWidth).aspectRatio(9f / 16f).align(Alignment.Center).onSizeChanged { previewCanvasWidthPx = it.width.toFloat() }.clip(RoundedCornerShape(18.dp)).background(Color(0xFF08090D)).border(1.dp, Color(0xFF30384B), RoundedCornerShape(18.dp))) {
@@ -638,13 +658,20 @@ private fun EditorScreen() {
                 Box(Modifier.fillMaxSize().border(3.dp, Color(AndroidColor.parseColor(borderColorHex)), RoundedCornerShape(18.dp)))
             }
         }
-        Spacer(Modifier.height(5.dp))
-        val (videoBtnInteraction, videoBtnSnappy) = rememberSnappyButton()
-        Button(onClick = { videoPicker.launch(arrayOf("video/*")) }, interactionSource = videoBtnInteraction, modifier = videoBtnSnappy.fillMaxWidth().height(42.dp), shape = RoundedCornerShape(13.dp)) {
-            Icon(Icons.Default.Movie, null); Spacer(Modifier.width(8.dp)); Text(if (videoUri == null) "Choose a video" else "Change video", fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(2.dp))
+        TabRow(selectedTabIndex = editorTab, containerColor = Color.Transparent, contentColor = Accent) {
+            listOf("ဗီဒီယို", "စာတန်း", "အသံ", "လိုဂို").forEachIndexed { index, label ->
+                Tab(
+                    selected = editorTab == index,
+                    onClick = { editorTab = index },
+                    selectedContentColor = Accent,
+                    unselectedContentColor = Color(0xFFB7BED0),
+                    text = { Text(label, maxLines = 1, fontSize = 14.sp, fontWeight = if (editorTab == index) FontWeight.Bold else FontWeight.Normal) }
+                )
+            }
         }
-        Spacer(Modifier.height(6.dp))
-        Column(Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()).animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)).padding(top = 4.dp, bottom = 16.dp)) {
+        Column(Modifier.fillMaxWidth().weight(if (imeVisible) 1.55f else 1.05f).verticalScroll(settingsScroll).animateContentSize(spring(dampingRatio = Spring.DampingRatioNoBouncy, stiffness = Spring.StiffnessMediumLow)).padding(top = 4.dp, bottom = 12.dp)) {
+        if (editorTab == 0) {
         SectionTitle("VIDEO")
         SectionTitle("သိမ်းထားသော တည်းဖြတ်မှုအပြင်အဆင်များ")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
@@ -706,78 +733,30 @@ private fun EditorScreen() {
                 Text(" ထည့်ရန်")
             }
         }
-        Text("ဖုန်းထဲမှာ သိမ်းထားပြီး app ပိတ်ဖွင့်ပြီးနောက်လည်း ရှိနေပါမယ်။ Uninstall သို့မဟုတ် Clear data လုပ်ပါက ပျောက်သွားပါမယ်။ Video/Audio ဖိုင်တွေ မပါဝင်ပါ။", color = Color(0xFF858BA0), fontSize = 11.sp)
+        Text("ဖုန်းထဲမှာ သိမ်းထားပြီး app ပိတ်ဖွင့်ပြီးနောက်လည်း ရှိနေပါမယ်။ Uninstall သို့မဟုတ် Clear data လုပ်ပါက ပျောက်သွားပါမယ်။ Video/Audio ဖိုင်တွေ မပါဝင်ပါ။", color = Color(0xFF858BA0), fontSize = 12.sp)
         SettingSwitch("Mirror horizontally", "Flip the frame left-to-right", mirror) { mirror = it }
         Text("Slight zoom · ${"%.2f".format(zoom)}×", color = Color.White, fontWeight = FontWeight.Medium, fontSize = 14.sp)
         Slider(value = zoom, onValueChange = { zoom = it }, valueRange = 1f..1.18f)
         SettingSwitch("Rome-inspired warm look", "Subtle warm tint and contrast", warmEnabled) { warmEnabled = it }
         if (warmEnabled) {
-            Text("Filter intensity · ${(warmAmount * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Filter intensity · ${(warmAmount * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = warmAmount, onValueChange = { warmAmount = it }, valueRange = 0f..1f)
         }
         SectionTitle("VIDEO FRAME")
-        Text("Border color", color = Color(0xFFBEC2D0), fontSize = 12.sp)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-            listOf("#9C7BFF", "#FFFFFF", "#FF5252", "#FFD740", "#40C4FF", "#69F0AE").forEach { hex ->
-                val (swatchInteraction, swatchSnappy) = rememberSnappyButton(targetScale = 0.86f)
-                Box(swatchSnappy.size(32.dp).clip(RoundedCornerShape(16.dp)).background(Color(AndroidColor.parseColor(hex)))
-                    .then(if (hex == borderColorHex) Modifier.border(3.dp, Color.White, RoundedCornerShape(16.dp)) else Modifier)
-                    .clickable(interactionSource = swatchInteraction, indication = null) { borderColorHex = hex; prefs.edit().putString("border_color", hex).apply() })
-            }
-        }
+        Text("Border color", color = Color(0xFFBEC2D0), fontSize = 13.sp)
+        ColorSwatchRow(listOf("#9C7BFF", "#FFFFFF", "#FF5252", "#FFD740", "#40C4FF", "#69F0AE"), borderColorHex, Color.White) { hex -> borderColorHex = hex; prefs.edit().putString("border_color", hex).apply() }
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
             SectionTitle("SAVED SCROLLING TEXT")
             OutlinedTextField(value = scrollingCaption, onValueChange = { text -> scrollingCaption = text; prefs.edit().putString("scrolling_caption", text).apply() }, modifier = Modifier.fillMaxWidth(),
                 label = { Text("Text to scroll across the video") }, placeholder = { Text("Type a message for the scrolling caption") }, singleLine = true)
             Spacer(Modifier.height(5.dp))
-            Text("Saved separately on this device · automatically used in previews and every export.", color = Color(0xFF858BA0), fontSize = 11.sp)
+            Text("Saved separately on this device · automatically used in previews and every export.", color = Color(0xFF858BA0), fontSize = 12.sp)
             if (scrollingCaption.isNotBlank()) TextButton(onClick = { scrollingCaption = ""; prefs.edit().putString("scrolling_caption", "").apply() }, modifier = Modifier.align(Alignment.End)) { Text("Clear saved text", color = Color(0xFFCF9DA6)) }
         }
-        Spacer(Modifier.height(10.dp))
-        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
-            SectionTitle("VIDEO → SCRIPT AI PROMPT")
-            Text("Video တင်ပြီး AI ဆီ script တောင်းတဲ့အခါ ဒီ prompt ကို copy လုပ်သုံးပါ။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
-            OutlinedTextField(
-                value = SCRIPT_TRANSCRIPTION_PROMPT,
-                onValueChange = {},
-                readOnly = true,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
-                label = { Text("Script transcription prompt") },
-                maxLines = 10
-            )
-            Button(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Video script prompt", SCRIPT_TRANSCRIPTION_PROMPT))
-                    message = "AI script prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
-                },
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text("Copy prompt") }
-            Spacer(Modifier.height(10.dp))
-            Text("မြန်မာဘာသာပြန် prompt", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Text("Timestamp မပြောင်းဘဲ အချိန်အတွင်းဝင်အောင် ဘာသာပြန်ရန်", color = Color(0xFFA7ACBC), fontSize = 11.sp)
-            OutlinedTextField(
-                value = SCRIPT_TRANSLATION_PROMPT,
-                onValueChange = {},
-                readOnly = true,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
-                label = { Text("Myanmar translation prompt") },
-                maxLines = 10
-            )
-            Button(
-                onClick = {
-                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                    clipboard.setPrimaryClip(ClipData.newPlainText("Myanmar translation prompt", SCRIPT_TRANSLATION_PROMPT))
-                    message = "မြန်မာဘာသာပြန် prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
-                },
-                modifier = Modifier.fillMaxWidth().height(44.dp),
-                shape = RoundedCornerShape(13.dp)
-            ) { Text("Copy Myanmar translation prompt") }
         }
-        Spacer(Modifier.height(10.dp))
+        if (editorTab == 1) {
         SectionTitle("SUBTITLES · PASTE OR IMPORT TEXT")
-        Text("Each line: [MM:SS.mmm - MM:SS.mmm] Speaker: dialogue. Milliseconds are supported.", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+        Text("Each line: [MM:SS.mmm - MM:SS.mmm] Speaker: dialogue. Milliseconds are supported.", color = Color(0xFFA7ACBC), fontSize = 13.sp)
         OutlinedTextField(
             value = subtitleScript,
             onValueChange = { subtitleScript = it },
@@ -792,77 +771,118 @@ private fun EditorScreen() {
                 runCatching { parseSubtitleScript(subtitleScript) }
                     .onSuccess { cues -> voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap(); subtitleCues = cues; previewPositionMs = 0L; subtitlePreviewRestartKey++; message = "Loaded ${cues.size} subtitle lines. Adjust timing, size or position below." }
                     .onFailure { message = it.message ?: "Check the subtitle line format and timing." }
-            }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Apply subtitles") }
-            OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/plain", "application/x-subrip", "text/srt", "*/*")) }, modifier = Modifier.weight(1f).height(44.dp), shape = RoundedCornerShape(13.dp)) { Text("Import .txt / .srt") }
+            }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(13.dp)) { Text("Apply subtitles") }
+            OutlinedButton(onClick = { subtitlePicker.launch(arrayOf("text/plain", "application/x-subrip", "text/srt", "*/*")) }, modifier = Modifier.weight(1f).height(48.dp), shape = RoundedCornerShape(13.dp)) { Text("Import .txt / .srt") }
         }
         if (subtitleCues.isNotEmpty()) {
             val speakerSummary = subtitleCues.groupingBy { it.speaker }.eachCount()
                 .filter { it.key != SpeakerType.UNKNOWN }
                 .entries.joinToString(" · ") { "${it.key.label}: ${it.value}" }
-            Text("${subtitleCues.size} subtitle lines loaded · edit the text above, then Apply again", color = Color(0xFFA7ACBC), fontSize = 11.sp)
-            Text(if (speakerSummary.isBlank()) "Speaker groups: Unknown" else "Speaker groups · $speakerSummary", color = Accent, fontSize = 11.sp)
-            Text("Drag the subtitle text on the preview to move it. Adjust its size with the slider below.", color = Accent, fontSize = 11.sp)
-            Text("Timing delay · ${"%+.1f".format(subtitleOffsetMs / 1000f)} sec", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("${subtitleCues.size} subtitle lines loaded · edit the text above, then Apply again", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+            Text(if (speakerSummary.isBlank()) "Speaker groups: Unknown" else "Speaker groups · $speakerSummary", color = Accent, fontSize = 12.sp)
+            Text("Drag the subtitle text on the preview to move it. Adjust its size with the slider below.", color = Accent, fontSize = 12.sp)
+            Text("Timing delay · ${"%+.1f".format(subtitleOffsetMs / 1000f)} sec", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = subtitleOffsetMs, onValueChange = { subtitleOffsetMs = it }, valueRange = -5000f..5000f, steps = 39)
-            Text("Subtitle size · ${subtitleFontSp.roundToInt()} sp", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Subtitle size · ${subtitleFontSp.roundToInt()} sp", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = subtitleFontSp, onValueChange = { subtitleFontSp = it }, valueRange = 8f..28f, steps = 19)
-            Text("Subtitle text color", color = Color(0xFFBEC2D0), fontSize = 12.sp)
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                listOf("#FFFFFF", "#000000", "#FFFF00", "#00FFFF", "#FF0000", "#00FF00", "#FF00FF").forEach { hex ->
-                    val (subSwatchInteraction, subSwatchSnappy) = rememberSnappyButton(targetScale = 0.86f)
-                    Box(subSwatchSnappy.size(30.dp).clip(RoundedCornerShape(15.dp)).background(Color(AndroidColor.parseColor(hex)))
-                    .border(1.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(15.dp))
-                    .then(if (hex == subtitleColorHex) Modifier.border(3.dp, Accent, RoundedCornerShape(15.dp)) else Modifier)
-                        .clickable(interactionSource = subSwatchInteraction, indication = null) { subtitleColorHex = hex; prefs.edit().putString("subtitle_color", hex).apply() })
-                }
-            }
-            Text("Horizontal position · ${(subtitlePositionX * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Subtitle text color", color = Color(0xFFBEC2D0), fontSize = 13.sp)
+            ColorSwatchRow(listOf("#FFFFFF", "#000000", "#FFFF00", "#00FFFF", "#FF0000", "#00FF00", "#FF00FF"), subtitleColorHex, Accent, outlined = true) { hex -> subtitleColorHex = hex; prefs.edit().putString("subtitle_color", hex).apply() }
+            Text("Horizontal position · ${(subtitlePositionX * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = subtitlePositionX, onValueChange = { subtitlePositionX = it }, valueRange = .08f.. .92f, steps = 41)
-            Text("Vertical position · ${(subtitlePositionY * 100).roundToInt()}% from top", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Vertical position · ${(subtitlePositionY * 100).roundToInt()}% from top", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = subtitlePositionY, onValueChange = { subtitlePositionY = it }, valueRange = .08f.. .92f, steps = 41)
             TextButton(onClick = { voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap(); subtitleScript = ""; subtitleCues = emptyList(); subtitleOffsetMs = 0f }) { Text("Remove subtitles") }
-            OutlinedButton(onClick = { showDubbingScreen = true }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
+            OutlinedButton(onClick = { showDubbingScreen = true }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
                 Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(7.dp)); Text("Record a voice for each subtitle")
             }
         }
         Spacer(Modifier.height(10.dp))
         SectionTitle("SUBTITLE COVER")
         SettingSwitch("Show adjustable blur box", "Drag anywhere inside; use the corner handle to resize", blurEnabled) { blurEnabled = it }
-        Text("Cover strength · ${(blurStrength * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+        Text("Cover strength · ${(blurStrength * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
         Slider(value = blurStrength, onValueChange = { blurStrength = it }, valueRange = .15f..1f)
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             TextButton(onClick = { blurRect = BlurRect() }) { Text("Reset blur position") }
         }
         Spacer(Modifier.height(10.dp))
-
+        Spacer(Modifier.height(10.dp))
+        var promptsExpanded by rememberSaveable { mutableStateOf(false) }
+        Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 48.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { promptsExpanded = !promptsExpanded }, verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.weight(1f)) { SectionTitle("VIDEO → SCRIPT AI PROMPT") }
+                Icon(if (promptsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = Color(0xFFB7C0D8))
+            }
+            if (promptsExpanded) {
+            Text("Video တင်ပြီး AI ဆီ script တောင်းတဲ့အခါ ဒီ prompt ကို copy လုပ်သုံးပါ။", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+            OutlinedTextField(
+                value = SCRIPT_TRANSCRIPTION_PROMPT,
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
+                label = { Text("Script transcription prompt") },
+                maxLines = 10
+            )
+            Button(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Video script prompt", SCRIPT_TRANSCRIPTION_PROMPT))
+                    message = "AI script prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(13.dp)
+            ) { Text("Copy prompt") }
+            Spacer(Modifier.height(10.dp))
+            Text("မြန်မာဘာသာပြန် prompt", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Timestamp မပြောင်းဘဲ အချိန်အတွင်းဝင်အောင် ဘာသာပြန်ရန်", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+            OutlinedTextField(
+                value = SCRIPT_TRANSLATION_PROMPT,
+                onValueChange = {},
+                readOnly = true,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 150.dp, max = 230.dp),
+                label = { Text("Myanmar translation prompt") },
+                maxLines = 10
+            )
+            Button(
+                onClick = {
+                    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
+                    clipboard.setPrimaryClip(ClipData.newPlainText("Myanmar translation prompt", SCRIPT_TRANSLATION_PROMPT))
+                    message = "မြန်မာဘာသာပြန် prompt ကို clipboard ထဲ ကူးယူပြီးပါပြီ။"
+                },
+                modifier = Modifier.fillMaxWidth().height(48.dp),
+                shape = RoundedCornerShape(13.dp)
+            ) { Text("Copy Myanmar translation prompt") }
+            }
+        }
+        }
+        if (editorTab == 2) {
         SectionTitle("AUDIO")
         SettingSwitch("Play original video audio", "Turn off to remove source sound; generated voice and music remain", !muteOriginal) { muteOriginal = !it }
-        Text("Video volume · ${(videoAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+        Text("Video volume · ${(videoAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
         Slider(value = videoAudioVolume, onValueChange = { videoAudioVolume = it }, valueRange = 0f..1f)
         SectionTitle("BACKGROUND MUSIC")
-        Text("Generate voice ဖြင့် ဖန်တီးထားသော subtitle အသံများကို နောက်ခံတေးဂီတနှင့်အတူ ဗီဒီယိုထုတ်ရာတွင် ပေါင်းထည့်ပါမည်။ မူရင်းအသံဖယ်ရန် အပေါ်ရှိ ‘Play original video audio’ ကို ပိတ်ထားပါ။ တေးဂီတသည် ဗီဒီယိုထက်တိုပါက အလိုအလျောက်ပြန်ဖွင့်ပြီး၊ ရှည်ပါက ဗီဒီယိုအဆုံးတွင် ဖြတ်ပါမည်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+        Text("Generate voice ဖြင့် ဖန်တီးထားသော subtitle အသံများကို နောက်ခံတေးဂီတနှင့်အတူ ဗီဒီယိုထုတ်ရာတွင် ပေါင်းထည့်ပါမည်။ မူရင်းအသံဖယ်ရန် အပေါ်ရှိ ‘Play original video audio’ ကို ပိတ်ထားပါ။ တေးဂီတသည် ဗီဒီယိုထက်တိုပါက အလိုအလျောက်ပြန်ဖွင့်ပြီး၊ ရှည်ပါက ဗီဒီယိုအဆုံးတွင် ဖြတ်ပါမည်။", color = Color(0xFFA7ACBC), fontSize = 12.sp)
         Spacer(Modifier.height(6.dp))
-        OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
+        OutlinedButton(onClick = { audioPicker.launch(arrayOf("audio/mpeg", "audio/mp4", "audio/wav", "audio/x-wav", "audio/*")) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
             Text(if (audioUri == null) "Add background music" else "Change background music")
         }
         if (audioUri != null) Row(verticalAlignment = Alignment.CenterVertically) {
-            Text("Background music selected", Modifier.weight(1f), color = Color(0xFF9EA5B6), fontSize = 12.sp)
+            Text("Background music selected", Modifier.weight(1f), color = Color(0xFF9EA5B6), fontSize = 13.sp)
             TextButton(onClick = { audioUri = null }) { Text("Remove") }
         }
         if (audioUri != null) {
             SettingSwitch("Play background music", "Mix with original video audio when both are enabled", replacementAudioEnabled) { replacementAudioEnabled = it }
-            Text("Background music volume · ${(replacementAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Background music volume · ${(replacementAudioVolume * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = replacementAudioVolume, onValueChange = { replacementAudioVolume = it }, valueRange = 0f..1f)
         }
         Spacer(Modifier.height(12.dp))
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
             SectionTitle("EXTRACT ORIGINAL AUDIO")
-            Text("မူရင်းအသံကို Documents/yelin/audio ထဲမှာ သိမ်းပါမယ်။ ၅ မိနစ်ကျော်ရင် ၅ မိနစ်စီ ခွဲပြီး နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text("မူရင်းအသံကို Documents/yelin/audio ထဲမှာ သိမ်းပါမယ်။ ၅ မိနစ်ကျော်ရင် ၅ မိနစ်စီ ခွဲပြီး နောက်ဆုံးအပိုင်းမှာ ကျန်တဲ့အသံကို သိမ်းပါမယ်။", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             Spacer(Modifier.height(8.dp))
             OutlinedButton(
                 onClick = { extractOriginalAudio() },
                 enabled = videoUri != null && !exporting && !extractingAudio,
-                modifier = Modifier.fillMaxWidth().height(46.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 shape = RoundedCornerShape(14.dp)
             ) {
                 Text(
@@ -874,7 +894,8 @@ private fun EditorScreen() {
             if (extractingAudio) LinearProgressIndicator(progress = { audioExtractionProgress }, modifier = Modifier.fillMaxWidth().padding(top = 8.dp), color = Accent)
         }
 
-        Spacer(Modifier.height(14.dp))
+        }
+        if (editorTab == 3) {
         Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).background(Panel).padding(13.dp)) {
         SectionTitle("SAVED LOGO WATERMARK")
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -889,38 +910,39 @@ private fun EditorScreen() {
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(if (savedLogo == null) "Built-in China AI logo" else "Custom logo saved", color = Color.White, fontWeight = FontWeight.SemiBold, fontSize = 14.sp)
-                Text(if (savedLogo == null) "Included in the APK · drag and resize in preview" else "Saved on this device · automatically used in previews and exports", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+                Text(if (savedLogo == null) "Included in the APK · drag and resize in preview" else "Saved on this device · automatically used in previews and exports", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             }
             if (savedLogo != null) IconButton(onClick = { savedLogo?.delete(); prefs.edit().remove("custom_logo_path").apply(); savedLogo = null }) { Icon(Icons.Default.Close, "Use built-in logo", tint = Color(0xFFCF9DA6)) }
         }
         Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth().height(46.dp), shape = RoundedCornerShape(14.dp)) {
+        OutlinedButton(onClick = { imagePicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) }, modifier = Modifier.fillMaxWidth().height(48.dp), shape = RoundedCornerShape(14.dp)) {
             Icon(Icons.Default.PhotoCamera, null); Spacer(Modifier.width(7.dp)); Text(if (savedLogo == null) "Choose another logo" else "Change Logo")
         }
-        Text("PNG/JPG are still images. GIF logos animate and loop. Drag the logo in the preview to move; pinch with two fingers to resize.", color = Color(0xFF858BA0), fontSize = 11.sp, modifier = Modifier.padding(top = 6.dp))
+        Text("PNG/JPG are still images. GIF logos animate and loop. Drag the logo in the preview to move; pinch with two fingers to resize.", color = Color(0xFF858BA0), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp))
         if (activeLogo != null) TextButton(onClick = {
             logoPosition = LogoPosition()
             logoScale = 1f
             prefs.edit().putFloat("logo_x", logoPosition.x).putFloat("logo_y", logoPosition.y).putFloat("logo_scale", 1f).apply()
         }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Reset logo position") }
         if (activeLogo != null) {
-            Text("Logo size · ${(logoScale * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Logo size · ${(logoScale * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = logoScale, onValueChange = { logoScale = it; prefs.edit().putFloat("logo_scale", it).apply() }, valueRange = .4f..2.2f)
-            Text("Logo left / right · ${(logoPosition.x * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Logo left / right · ${(logoPosition.x * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = logoPosition.x.coerceIn(-.30f, 1.30f), onValueChange = { value -> logoPosition = logoPosition.copy(x = value); prefs.edit().putFloat("logo_x", value).apply() }, valueRange = -.30f..1.30f)
-            Text("Logo top / bottom · ${(logoPosition.y * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 12.sp)
+            Text("Logo top / bottom · ${(logoPosition.y * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
             Slider(value = logoPosition.y.coerceIn(-.20f, 1.20f), onValueChange = { value -> logoPosition = logoPosition.copy(y = value); prefs.edit().putFloat("logo_y", value).apply() }, valueRange = -.20f..1.20f)
-            Text("Snap logo to a corner", color = Color(0xFFA7ACBC), fontSize = 11.sp)
+            Text("Snap logo to a corner", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                 listOf("Top left" to LogoPosition(0f, 0f), "Top right" to LogoPosition(1f, 0f), "Bottom left" to LogoPosition(0f, 1f), "Bottom right" to LogoPosition(1f, 1f)).forEach { (label, target) ->
-                    TextButton(onClick = { logoPosition = target; prefs.edit().putFloat("logo_x", target.x).putFloat("logo_y", target.y).apply() }, modifier = Modifier.weight(1f)) { Text(label, fontSize = 10.sp, maxLines = 1) }
+                    TextButton(onClick = { logoPosition = target; prefs.edit().putFloat("logo_x", target.x).putFloat("logo_y", target.y).apply() }, modifier = Modifier.weight(1f)) { Text(label, fontSize = 12.sp, maxLines = 1) }
                 }
             }
         }
         if (savedLogo != null) TextButton(onClick = { savedLogo?.delete(); prefs.edit().remove("custom_logo_path").apply(); savedLogo = null }, modifier = Modifier.align(Alignment.CenterHorizontally)) { Text("Use built-in logo", color = Color(0xFFCF9DA6)) }
         }
-
-        Spacer(Modifier.height(16.dp))
+        }
+        }
+        Column(Modifier.fillMaxWidth().padding(top = 6.dp)) {
         val (exportInteraction, exportSnappy) = rememberSnappyButton()
         Button(
             enabled = videoUri != null && !exporting && !extractingAudio,
@@ -1049,17 +1071,13 @@ private fun EditorScreen() {
                     }
                 }
             },
-            modifier = exportSnappy.fillMaxWidth().height(56.dp), shape = RoundedCornerShape(17.dp)
+            modifier = exportSnappy.fillMaxWidth().height(52.dp), shape = RoundedCornerShape(16.dp)
         ) {
             if (exporting) { CircularProgressIndicator(progress = { progress }, modifier = Modifier.size(20.dp), strokeWidth = 2.dp, color = Color.White); Spacer(Modifier.width(10.dp)); Text("Exporting ${(progress * 100).roundToInt()}%") }
             else { Text("Export full MP4 to yelin/video", fontWeight = FontWeight.Bold) }
         }
         if (exporting) LinearProgressIndicator(progress = { progress }, modifier = Modifier.fillMaxWidth().padding(top = 9.dp), color = Accent)
-        Spacer(Modifier.height(18.dp))
-        Text("720p · 720 × 1280 · 1.2 Mbps video", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Text("About 9–10 MB/min; varies with video and audio.", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Text("Saved to Documents/yelin/video (full video)", color = Color(0xFF858BA0), fontSize = 11.sp)
-        Spacer(Modifier.height(24.dp))
+        Text("720×1280 · 1.2 Mbps · Documents/yelin/video", color = Color(0xFF858BA0), fontSize = 12.sp, modifier = Modifier.padding(top = 4.dp).align(Alignment.CenterHorizontally))
         }
     }
     if (showDubbingScreen) {
@@ -1131,8 +1149,27 @@ private fun EditorScreen() {
 
 @Composable
 private fun SectionTitle(text: String) {
-    Text(text, color = Color(0xFFB7C0D8), fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.25.sp,
+    Text(text, color = Color(0xFFB7C0D8), fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp,
         modifier = Modifier.padding(top = 10.dp, bottom = 6.dp))
+}
+
+@Composable
+private fun ColorSwatchRow(colors: List<String>, selectedHex: String, ringColor: Color, outlined: Boolean = false, onPick: (String) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        colors.forEach { hex ->
+            val (interaction, snappy) = rememberSnappyButton(targetScale = 0.86f)
+            Box(
+                snappy.weight(1f).height(44.dp).clickable(interactionSource = interaction, indication = null) { onPick(hex) },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    Modifier.size(32.dp).clip(RoundedCornerShape(16.dp)).background(Color(AndroidColor.parseColor(hex)))
+                        .then(if (outlined) Modifier.border(1.dp, Color.White.copy(alpha = .45f), RoundedCornerShape(16.dp)) else Modifier)
+                        .then(if (hex == selectedHex) Modifier.border(3.dp, ringColor, RoundedCornerShape(16.dp)) else Modifier)
+                )
+            }
+        }
+    }
 }
 
 @Composable
@@ -1165,8 +1202,8 @@ internal fun rememberSnappyButton(
 @Composable
 private fun SettingSwitch(title: String, subtitle: String, checked: Boolean, onChange: (Boolean) -> Unit) {
     val (switchInteraction, switchSnappy) = rememberSnappyButton(targetScale = 0.92f)
-    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 14.sp, fontWeight = FontWeight.Medium); Text(subtitle, color = Color(0xFF858BA0), fontSize = 11.sp) }
+    Row(Modifier.fillMaxWidth().heightIn(min = 52.dp).clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) { onChange(!checked) }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) { Text(title, color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Medium); Text(subtitle, color = Color(0xFF9097AB), fontSize = 12.sp) }
         Switch(checked = checked, onCheckedChange = onChange, interactionSource = switchInteraction, modifier = switchSnappy)
     }
 }

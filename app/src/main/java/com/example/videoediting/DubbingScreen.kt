@@ -30,6 +30,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.systemBarsPadding
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -148,7 +150,8 @@ private val DubbingCard = Color(0xFF262B3B)
 private val TimelineTrack = Color(0xFF30364A)
 private val Cyan = Color(0xFF62E8FF)
 private val Violet = Color(0xFFB887FF)
-private fun voiceDisplayName(id: String): String = yelinvoiceDisplayName(id)
+private fun voiceDisplayName(id: String): String =
+    if (id in YelinvoiceVoices) "${yelinvoiceDisplayName(id)} (Offline)" else yelinvoiceDisplayName(id)
 private fun defaultVoiceForSpeaker(speaker: SpeakerType, online: Boolean): String = if (online) {
     when (speaker) {
         SpeakerType.LEAD_MALE -> "kyaw-zaw"
@@ -210,22 +213,22 @@ internal fun DubbingScreen(
     val naraPrefs = remember(context) { context.getSharedPreferences("nara_audio", android.content.Context.MODE_PRIVATE) }
     var naraOnlineMode by remember(naraPrefs) { mutableStateOf(naraPrefs.getBoolean("online_mode", false)) }
     val naraMini2Mode = true
-    var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "") ?: "") }
+    var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "")?.takeIf { it.isNotBlank() } ?: "https://naraaudio.app") }
     var naraApiKey by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("api_key", "") ?: "") }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { id ->
-                if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
+                isNaraSelectableVoice(id) || id in YelinvoiceVoices
             })
         }
     }
     val speakerVoices = remember {
         mutableStateMapOf<SpeakerType, String>().apply {
-            SpeakerType.entries.forEach { speaker -> put(speaker, defaultVoiceForSpeaker(speaker, naraOnlineMode)) }
+            SpeakerType.entries.forEach { speaker -> put(speaker, defaultVoiceForSpeaker(speaker, naraApiKey.isNotBlank())) }
             SpeakerType.entries.forEach { speaker ->
                 cuesForSpeaker(initialCues, speaker).firstOrNull()?.let { index ->
                     initialVoiceSelections[index]?.takeIf { id ->
-                        if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
+                        isNaraSelectableVoice(id) || id in YelinvoiceVoices
                     }?.let { put(speaker, it) }
                 }
             }
@@ -235,8 +238,8 @@ internal fun DubbingScreen(
     // must make every subtitle use Thazin for that batch.
     val allGenerateVoice = remember {
         mutableStateOf(initialVoiceSelections[0]?.takeIf { id ->
-            if (naraOnlineMode) isNaraSelectableVoice(id) else id in YelinvoiceVoices
-        } ?: defaultVoiceForSpeaker(initialCues.firstOrNull()?.speaker ?: SpeakerType.UNKNOWN, naraOnlineMode))
+            isNaraSelectableVoice(id) || id in YelinvoiceVoices
+        } ?: defaultVoiceForSpeaker(initialCues.firstOrNull()?.speaker ?: SpeakerType.UNKNOWN, naraApiKey.isNotBlank()))
     }
     val voiceSpeeds = remember {
         mutableStateMapOf<Int, Float>().apply {
@@ -307,7 +310,7 @@ internal fun DubbingScreen(
         }
     }
     fun isVoiceInstalled(voice: String): Boolean =
-        if (naraOnlineMode && isNaraSelectableVoice(voice)) true
+        if (isNaraSelectableVoice(voice)) true
         else installedVoices[yelinvoicePackId(voice)] == true
     val resumableVoices = remember(context) {
         mutableStateMapOf<String, Boolean>().apply {
@@ -425,14 +428,15 @@ internal fun DubbingScreen(
         val cue = cues.getOrNull(index) ?: return "Subtitle မတွေ့ပါ"
         if (cue.text.isBlank()) return "စာသားမရှိပါ"
         val voice = forcedVoice ?: voiceSelections[index] ?: "shoon"
-        if (!naraOnlineMode && !isVoiceInstalled(voice)) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
+        if (!isNaraSelectableVoice(voice) && !isVoiceInstalled(voice)) return "${voiceDisplayName(voice)} voice pack မရှိသေးပါ"
         val speed = voiceSpeeds[index] ?: 1f
         val spokenText = PronunciationDictionary.apply(cue.text, pronunciationRules.value).ifBlank { cue.text }
         val targetDurationMs = (cue.endMs - cue.startMs).coerceAtLeast(MIN_CLIP_MS)
-        if (naraOnlineMode) {
+        if (isNaraSelectableVoice(voice)) {
             val proxy = naraProxyUrl.trim()
             val apiKey = naraApiKey.trim()
             if (proxy.isBlank()) return "Nara REST base URL ကို အရင်ထည့်ပါ"
+            if (apiKey.isBlank()) return "Online voice အတွက် Settings မှာ Nara API key ကို အရင် Save လုပ်ပါ"
             stopVoicePreview()
             ttsSerial[0] = ttsSerial[0] + 1
             val serial = ttsSerial[0]
@@ -443,12 +447,12 @@ internal fun DubbingScreen(
             ttsPhase[index] = "Nara request"
             val naraClient = NaraAudioClient(proxy, apiKey)
             val result = if (naraMini2Mode) {
-                NaraAudioClient(proxy, apiKey).streamMini2ToWav(voice, spokenText, rawOutput) { percent ->
+                NaraAudioClient(proxy, apiKey).streamMini2ToWav(naraApiVoiceId(voice), spokenText, rawOutput) { percent ->
                     ttsProgress[index] = percent.coerceIn(1, 99)
                     ttsPhase[index] = "Mini 2 streaming"
                 }
             } else {
-                naraClient.synthesizeToFile(voice, spokenText, rawOutput) { percent ->
+                naraClient.synthesizeToFile(naraApiVoiceId(voice), spokenText, rawOutput) { percent ->
                     ttsProgress[index] = percent.coerceIn(1, 99)
                     ttsPhase[index] = "Nara rendering"
                 }
@@ -576,18 +580,18 @@ internal fun DubbingScreen(
             screenMessage = "Subtitle ${index + 1} စာသားမရှိပါ။"
             return
         }
-        if (!naraOnlineMode && !isVoiceInstalled(voice)) {
+        if (!isNaraSelectableVoice(voice) && !isVoiceInstalled(voice)) {
             downloadVoicePack(voice)
             screenMessage = "${voiceDisplayName(voice)} voice pack ကို အရင် download လုပ်ပါ။"
             return
         }
         cancelVoiceJob()
         ttsBusy = true
-        screenMessage = "Subtitle ${index + 1} အတွက် ${if (naraOnlineMode) "Nara online" else "offline"} voice ဖန်တီးနေပါသည်…"
+        screenMessage = "Subtitle ${index + 1} အတွက် ${if (isNaraSelectableVoice(voice)) "Nara online" else "offline"} voice ဖန်တီးနေပါသည်…"
         ttsJobHolder.value = dubbingScope.launch {
             val error = runVoiceCue(index)
             ttsBusy = false
-            screenMessage = if (error == null) "Subtitle ${index + 1} အတွက် ${voiceDisplayName(voice)} ${if (naraOnlineMode) "Nara online" else "offline"} voice ကို သိမ်းပြီးပါပြီ။"
+            screenMessage = if (error == null) "Subtitle ${index + 1} အတွက် ${voiceDisplayName(voice)} ${if (isNaraSelectableVoice(voice)) "Nara online" else "offline"} voice ကို သိမ်းပြီးပါပြီ။"
             else "Subtitle ${index + 1} မအောင်မြင်ပါ: $error"
         }
     }
@@ -606,7 +610,7 @@ internal fun DubbingScreen(
         }
         val selectedVoiceIds = requestedVoices.values.distinct()
         val mixedVoices = selectedVoiceIds.size > 1
-        val missing = if (naraOnlineMode) emptyList() else selectedVoiceIds.filter { !isVoiceInstalled(it) }
+        val missing = selectedVoiceIds.filter { !isNaraSelectableVoice(it) && !isVoiceInstalled(it) }
         if (missing.isNotEmpty()) {
             missing.forEach { downloadVoicePack(it) }
             screenMessage = "လိုအပ်တဲ့ ${missing.joinToString(", ") { voiceDisplayName(it) }} voice pack ကို download လုပ်ပြီးနောက် All Generate voice ကို ထပ်နှိပ်ပါ။"
@@ -661,7 +665,7 @@ internal fun DubbingScreen(
             ttsBusy = false
             ttsAllModeHolder.value = false
             ttsJobHolder.value = null
-            screenMessage = if (failures.isEmpty()) "Subtitle အားလုံး ($done ခု) အတွက် ${if (naraOnlineMode) "Nara online" else "offline"} voice ဖန်တီးပြီးပါပြီ။"
+            screenMessage = if (failures.isEmpty()) "Subtitle အားလုံး ($done ခု) အတွက် voice ဖန်တီးပြီးပါပြီ။"
             else "အောင်မြင် $done ခု၊ မအောင်မြင် ${failures.size} ခု: " + failures.joinToString(", ")
         }
     }
@@ -696,7 +700,7 @@ internal fun DubbingScreen(
         }
     }
 
-    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)).padding(top = 4.dp)) {
+    Column(Modifier.fillMaxSize().background(Color(0xFF11141D)).systemBarsPadding().imePadding().padding(top = 4.dp)) {
         key(webViewGeneration) {
         AndroidView(
             factory = { viewContext ->
@@ -878,7 +882,7 @@ internal fun DubbingScreen(
             IconButton(onClick = { showNaraSettings = true }) {
                 Icon(Icons.Default.Settings, contentDescription = "Nara API settings", tint = Violet)
             }
-            TextButton(onClick = { showVoiceLibrary = true }) { Text("Offline voices", color = Cyan, fontSize = 10.sp) }
+            TextButton(onClick = { showVoiceLibrary = true }) { Text("Offline voices", color = Cyan, fontSize = 12.sp) }
             val (doneInteraction, doneSnappy) = rememberSnappyButton()
             TextButton(onClick = {
                 publishVoicePaths()
@@ -933,7 +937,7 @@ internal fun DubbingScreen(
                             }
                         }
                     },
-                    modifier = Modifier.size(36.dp)
+                    modifier = Modifier.size(44.dp)
                 ) { Icon(if (playerPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, "Play or pause", tint = Color.White) }
                 Text(formatDubbingTime(positionMs), color = Color.White, fontSize = 12.sp, modifier = Modifier.width(54.dp))
                 LinearProgressIndicator(progress = { timelineProgress(positionMs, cues) }, modifier = Modifier.weight(1f).height(4.dp).clip(RoundedCornerShape(3.dp)), color = Cyan, trackColor = Color(0xFF41485B))
@@ -941,7 +945,7 @@ internal fun DubbingScreen(
             }
 
             Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(Color(0xFF1A1F2B)).padding(horizontal = 12.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically) {
-                Text(if (muteOriginal) "Original video audio · OFF" else "Original video audio · ON", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                Text(if (muteOriginal) "Original video audio · OFF" else "Original video audio · ON", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
                 Switch(checked = !muteOriginal, onCheckedChange = { muteOriginal = !it; onMuteOriginalChange(muteOriginal) })
             }
             if (showVoiceTimeline) {
@@ -980,14 +984,14 @@ internal fun DubbingScreen(
                     Modifier.fillMaxWidth().padding(top = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text("VOICE ALIGNMENT hidden", color = Color(0xFF7DDAFF), fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                    Text("VOICE ALIGNMENT hidden", color = Color(0xFF7DDAFF), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
                     TextButton(onClick = { showVoiceTimeline = true }) {
-                        Text("Show voice tracks", color = Cyan, fontSize = 10.sp)
+                        Text("Show voice tracks", color = Cyan, fontSize = 12.sp)
                     }
                 }
             }
 
-            screenMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(bottom = 4.dp)) }
+            screenMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)) }
         }
 
         if (cues.isEmpty()) {
@@ -1050,8 +1054,8 @@ internal fun DubbingScreen(
                     },
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text("Subtitle voice editor hidden • အပေါ်ဆွဲဖွင့်", color = Color(0xFFA7ACBC), fontSize = 11.sp, modifier = Modifier.weight(1f))
-                TextButton(onClick = { showSubtitleVoiceCard = true }) { Text("Show subtitles", color = Cyan, fontSize = 11.sp) }
+                Text("Subtitle voice editor hidden • အပေါ်ဆွဲဖွင့်", color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.weight(1f))
+                TextButton(onClick = { showSubtitleVoiceCard = true }) { Text("Show subtitles", color = Cyan, fontSize = 12.sp) }
             }
         } else {
             val safeIndex = selectedIndex.coerceIn(0, cues.lastIndex)
@@ -1059,35 +1063,12 @@ internal fun DubbingScreen(
             Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("Voice engine", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                        Text("Voice engine", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         Text(
-                            if (naraOnlineMode) "Nara Mini 2 online · API key Save လုပ်ပါ" else "Yelinvoice offline · original voices ၄ မျိုး",
-                            color = Color(0xFFA7ACBC), fontSize = 9.sp
+                            "Nara online + Yelinvoice offline တွဲသုံးနိုင်သည် · subtitle တစ်ခုချင်း voice ရွေးပါ",
+                            color = Color(0xFFA7ACBC), fontSize = 11.sp
                         )
                     }
-                    Switch(
-                        checked = naraOnlineMode,
-                        onCheckedChange = {
-                            naraOnlineMode = it
-                            switchVoiceMode(it)
-                            naraPrefs.edit().putBoolean("online_mode", it).apply()
-                        }
-                    )
-                }
-                if (naraOnlineMode) {
-                    OutlinedTextField(
-                        value = naraProxyUrl,
-                        onValueChange = {
-                            naraProxyUrl = it
-                            naraPrefs.edit().putString("proxy_url", it).apply()
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(top = 3.dp),
-                        singleLine = true,
-                        textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp),
-                        label = { Text("Nara REST base URL") },
-                        placeholder = { Text("https://naraaudio.app", fontSize = 10.sp) },
-                        supportingText = { Text("Direct API သို့မဟုတ် ကိုယ်ပိုင် REST proxy base URL", fontSize = 8.sp) }
-                    )
                 }
             }
             Row(
@@ -1115,7 +1096,7 @@ internal fun DubbingScreen(
                 TextButton(enabled = safeIndex > 0, onClick = { selectSubtitle(safeIndex - 1) }, interactionSource = prevInteraction, modifier = prevSnappy) { Text("‹ Prev") }
                 Text("Subtitle ${safeIndex + 1} / ${cues.size}", color = Cyan, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f), textAlign = TextAlign.Center)
                 TextButton(enabled = safeIndex < cues.lastIndex, onClick = { selectSubtitle(safeIndex + 1) }, interactionSource = nextInteraction, modifier = nextSnappy) { Text("Next ›") }
-                IconButton(onClick = { showSubtitleVoiceCard = false }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { showSubtitleVoiceCard = false }, modifier = Modifier.size(44.dp)) {
                     Icon(Icons.Default.Close, "Close subtitle voice editor", tint = Color(0xFFA7ACBC), modifier = Modifier.size(17.dp))
                 }
             }
@@ -1123,39 +1104,39 @@ internal fun DubbingScreen(
                 Button(
                     onClick = { generateAllOfflineVoices() },
                     enabled = !ttsBusy,
-                    modifier = Modifier.weight(1f).height(40.dp),
+                    modifier = Modifier.weight(1f).height(48.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
                     shape = RoundedCornerShape(10.dp)
                 ) {
                     Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("All Generate voice", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("All Generate voice", fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
                 if (ttsBusy && ttsAllModeHolder.value) {
                     val currentIndex = ttsTargetHolder.value
                     val currentPercent = ttsProgress[currentIndex] ?: 0
                     val currentPhase = ttsPhase[currentIndex].orEmpty()
                     Column(modifier = Modifier.align(Alignment.CenterVertically), horizontalAlignment = Alignment.End) {
-                        Text("ပြီး ${ttsDoneCount.intValue}/${ttsTotalCount.intValue} • ကျန် ${ (ttsTotalCount.intValue - ttsProcessedCount.intValue).coerceAtLeast(0) }", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+                        Text("ပြီး ${ttsDoneCount.intValue}/${ttsTotalCount.intValue} • ကျန် ${ (ttsTotalCount.intValue - ttsProcessedCount.intValue).coerceAtLeast(0) }", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         if (currentIndex >= 0) {
-                            Text("Sub ${currentIndex + 1}: $currentPercent% $currentPhase", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                            Text("Sub ${currentIndex + 1}: $currentPercent% $currentPhase", color = Color(0xFFB7F6FF), fontSize = 11.sp)
                             LinearProgressIndicator(
                                 progress = { currentPercent.coerceIn(0, 100) / 100f },
                                 modifier = Modifier.width(82.dp).height(4.dp).clip(RoundedCornerShape(3.dp)),
                                 color = Cyan,
                                 trackColor = Color(0xFF41485B)
                             )
-                            Text("Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
+                            Text("Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 10.sp)
                         }
                     }
-                    TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(40.dp)) {
-                        Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 11.sp)
+                    TextButton(onClick = { cancelAllVoiceGeneration() }, modifier = Modifier.height(48.dp)) {
+                        Text("Cancel", color = Color(0xFFFFB0B0), fontSize = 12.sp)
                     }
                 }
             }
             SpeakerVoiceAssignments(
                 cues = cues,
-                onlineMode = naraOnlineMode,
+                onlineMode = true,
                 speakerVoices = speakerVoices.toMap(),
                 installedVoices = installedVoices.toMap(),
                 resumableVoices = resumableVoices.toMap(),
@@ -1168,7 +1149,7 @@ internal fun DubbingScreen(
                 },
                 onDownloadVoice = { voice -> downloadVoicePack(voice) }
             )
-            if (!naraOnlineMode) {
+            run {
                 VoicePackDownloadManager(
                     installedVoices = installedVoices.toMap(),
                     resumableVoices = resumableVoices.toMap(),
@@ -1185,11 +1166,11 @@ internal fun DubbingScreen(
                     Text(
                         "${pronunciationRules.value.size} rules • UTF-8 .txt",
                         color = Color(0xFFA7ACBC),
-                        fontSize = 10.sp
+                        fontSize = 12.sp
                     )
                 }
                 TextButton(onClick = { showDictionaryEditor = true }) {
-                    Text("QuickEdit", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                    Text("QuickEdit", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 }
             }
             SubtitleVoiceCard(
@@ -1202,7 +1183,7 @@ internal fun DubbingScreen(
                 generationProgress = ttsProgress[safeIndex] ?: 0,
                 generationPhase = ttsPhase[safeIndex].orEmpty(),
                 selectedVoice = voiceSelections[safeIndex] ?: "shoon",
-                onlineMode = naraOnlineMode,
+                onlineMode = true,
                 voicePackInstalled = isVoiceInstalled(voiceSelections[safeIndex] ?: "shoon"),
                 voiceDownloadProgress = downloadingVoices[yelinvoicePackId(voiceSelections[safeIndex] ?: "shoon")],
                 speed = voiceSpeeds[safeIndex] ?: 1f,
@@ -1225,7 +1206,7 @@ internal fun DubbingScreen(
                         if (speaker != SpeakerType.UNKNOWN) speakerVoices[speaker] = voice
                     }
                     publishVoiceSelections()
-                    if (!naraOnlineMode && !isVoiceInstalled(voice)) downloadVoicePack(voice)
+                    if (!isNaraSelectableVoice(voice) && !isVoiceInstalled(voice)) downloadVoicePack(voice)
                 },
                 onVoiceMenuOpen = {
                     if (ttsAllModeHolder.value) cancelAllVoiceGeneration()
@@ -1255,7 +1236,7 @@ internal fun DubbingScreen(
                         Text(
                             "တစ်လိုင်းလျှင် မူရင်းစာသား=အသံထွက်စာသား။ # comment နှင့် အလွတ်လိုင်းများကို ကျော်မည်။",
                             color = Color(0xFFA7ACBC),
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                     }
                 },
@@ -1275,7 +1256,7 @@ internal fun DubbingScreen(
                                 "# ဒီလိုင်းကို comment အဖြစ်ကျော်မည်\n\n" +
                                 "Subtitle မှာ နဂါး Yelinvoice ဟုရေးထားလျှင် TTS က နက်ဂါး ယဲလင်းဗွိုက်စ်ဟု ဖတ်မည်။ Video ပေါ်က Subtitle စာသားကို မပြောင်းပါ။",
                             color = Color(0xFFB7F6FF),
-                            fontSize = 11.sp
+                            fontSize = 12.sp
                         )
                         OutlinedTextField(
                             value = dictionaryText,
@@ -1286,13 +1267,13 @@ internal fun DubbingScreen(
                             label = { Text("UTF-8 rules") }
                         )
                         val parsedCount = PronunciationDictionary.parseUtf8(dictionaryText).size
-                        Text("အသုံးပြုမည့် valid rules: $parsedCount", color = Cyan, fontSize = 11.sp)
+                        Text("အသုံးပြုမည့် valid rules: $parsedCount", color = Cyan, fontSize = 12.sp)
                     }
                 },
                 confirmButton = {
                     Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                         TextButton(onClick = { dictionaryFilePicker.launch(arrayOf("text/plain", "text/*", "application/octet-stream")) }) {
-                            Text("Import .txt", color = Cyan, fontSize = 11.sp)
+                            Text("Import .txt", color = Cyan, fontSize = 12.sp)
                         }
                         TextButton(onClick = {
                             val textToSave = dictionaryText
@@ -1319,37 +1300,16 @@ internal fun DubbingScreen(
         if (showNaraSettings) {
             Dialog(onDismissRequest = { showNaraSettings = false }) {
                 Surface(color = DubbingCard, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                    Column(Modifier.padding(20.dp).verticalScroll(rememberScrollState())) {
+                    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("NARA SETTINGS", color = Violet, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
                                 Text("Online voice configuration", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                             }
-                            Switch(
-                                checked = naraOnlineMode,
-                                onCheckedChange = {
-                                    naraOnlineMode = it
-                                    switchVoiceMode(it)
-                                    naraPrefs.edit().putBoolean("online_mode", it).apply()
-                                }
-                            )
                         }
                         Text(
-                            if (naraOnlineMode) "Nara Online ဖွင့်ထားသည် · Offline voice များ မသုံးပါ" else "Offline mode ဖွင့်ထားသည် · မူရင်း voice ၄ မျိုးသာ",
-                            color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.padding(top = 6.dp)
-                        )
-                        OutlinedTextField(
-                            value = naraProxyUrl,
-                            onValueChange = {
-                                naraProxyUrl = it
-                                naraPrefs.edit().putString("proxy_url", it).apply()
-                            },
-                            modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                            singleLine = true,
-                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 11.sp),
-                            label = { Text("Nara REST base URL") },
-                            placeholder = { Text("https://naraaudio.app", fontSize = 10.sp) },
-                            supportingText = { Text("တိုက်ရိုက် API သုံးရန် https://naraaudio.app၊ proxy သုံးရန် ကိုယ်ပိုင် base URL ထည့်ပါ", fontSize = 8.sp) }
+                            "Online voice များကို API key နဲ့ သုံးပါ · Offline voice များကို အောက်မှာ download လုပ်ပါ · နှစ်မျိုးလုံး တွဲသုံးနိုင်သည်",
+                            color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.padding(top = 6.dp)
                         )
                         OutlinedTextField(
                             value = naraApiKey,
@@ -1357,10 +1317,10 @@ internal fun DubbingScreen(
                             modifier = Modifier.fillMaxWidth().padding(top = 6.dp),
                             singleLine = true,
                             visualTransformation = PasswordVisualTransformation(),
-                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 10.sp),
+                            textStyle = androidx.compose.ui.text.TextStyle(color = Color.White, fontSize = 12.sp),
                             label = { Text("Nara REST API key (nara_sk_...)") },
-                            placeholder = { Text("Paste API key here", fontSize = 9.sp) },
-                            supportingText = { Text("ဖုန်း၏ app local storage ထဲမှာသာ သိမ်းမည်။ GitHub/APK source ထဲ မပါပါ။", fontSize = 8.sp) }
+                            placeholder = { Text("Paste API key here", fontSize = 11.sp) },
+                            supportingText = { Text("ဖုန်း၏ app local storage ထဲမှာသာ သိမ်းမည်။ GitHub/APK source ထဲ မပါပါ။", fontSize = 12.sp) }
                         )
                         Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
@@ -1371,24 +1331,20 @@ internal fun DubbingScreen(
                                     "Nara API key ကို ဖုန်းထဲတွင် သိမ်းပြီးပါပြီ။"
                                 }
                             }) {
-                                Text("Save API key", color = Violet, fontWeight = FontWeight.Bold, fontSize = 11.sp)
+                                Text("Save API key", color = Violet, fontWeight = FontWeight.Bold, fontSize = 12.sp)
                             }
                         }
-                        Text("Model: nara-mini-2 · streaming PCM → WAV", color = Color(0xFFB7F6FF), fontSize = 10.sp, modifier = Modifier.padding(top = 8.dp))
-                        Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး Nara voice ကို ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 9.sp, modifier = Modifier.padding(top = 10.dp))
-                        Text("NARA VOICE LIST", color = Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 12.dp))
-                        NaraVoiceGroups.forEach { (groupName, voiceIds) ->
-                            Text(groupName, color = Color(0xFFA7ACBC), fontSize = 9.sp, modifier = Modifier.padding(top = 5.dp))
-                            voiceIds.forEach { voiceId ->
-                                val voice = naraVoiceOption(voiceId)
-                                Text(
-                                    "${voice?.displayName ?: voiceId}  ·  ID: $voiceId",
-                                    color = Color.White,
-                                    fontSize = 9.sp,
-                                    modifier = Modifier.padding(start = 8.dp, top = 2.dp)
-                                )
-                            }
-                        }
+                        Text("Model: nara-mini-2 · streaming PCM → WAV", color = Color(0xFFB7F6FF), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                        Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး Nara voice ကို ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                        Spacer(Modifier.height(10.dp))
+                        VoicePackDownloadManager(
+                            installedVoices = installedVoices.toMap(),
+                            resumableVoices = resumableVoices.toMap(),
+                            downloadingVoices = downloadingVoices.toMap(),
+                            onDownloadVoice = { voice -> downloadVoicePack(voice) },
+                            startExpanded = true,
+                            horizontalPadding = 0.dp
+                        )
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
                                 naraPrefs.edit()
@@ -1428,7 +1384,7 @@ internal fun DubbingScreen(
                                     when {
                                         installed -> Text("✓", color = Color(0xFF53628F), fontSize = 27.sp, fontWeight = FontWeight.Bold)
                                         progress != null -> Column(horizontalAlignment = Alignment.End) {
-                                            Text("${(progress * 100).toInt()}%", color = Color(0xFF53628F), fontSize = 11.sp)
+                                            Text("${(progress * 100).toInt()}%", color = Color(0xFF53628F), fontSize = 12.sp)
                                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(82.dp).height(4.dp), color = Color(0xFF53628F), trackColor = Color(0xFFD8D8D2))
                                         }
                                         else -> OutlinedButton(onClick = { downloadVoicePack(pack.id) }, shape = RoundedCornerShape(24.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 22.dp, vertical = 4.dp)) {
@@ -1438,7 +1394,7 @@ internal fun DubbingScreen(
                                 }
                             }
                         }
-                        Text("Voice styles share these four base packs. Download only the packs you use.", color = Color(0xFF777B86), fontSize = 11.sp)
+                        Text("Voice styles share these four base packs. Download only the packs you use.", color = Color(0xFF777B86), fontSize = 12.sp)
                     }
                 }
             }
@@ -2244,12 +2200,12 @@ private fun SpeakerVoiceAssignments(
             verticalAlignment = Alignment.CenterVertically
         ) {
             Column(Modifier.weight(1f)) {
-                Text("Voice assignment · lead and supporting roles are separate", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                Text("Voice assignment · lead and supporting roles are separate", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                 if (!assignmentsExpanded) {
-                    Text("${speakers.size} roles • tap to choose voice", color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                    Text("${speakers.size} roles • tap to choose voice", color = Color(0xFFA7ACBC), fontSize = 11.sp)
                 }
             }
-            Text(if (assignmentsExpanded) "Hide ▲" else "Show ▼", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(if (assignmentsExpanded) "Hide ▲" else "Show ▼", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         if (assignmentsExpanded) speakers.forEach { speaker ->
             var expanded by remember { mutableStateOf(false) }
@@ -2258,15 +2214,15 @@ private fun SpeakerVoiceAssignments(
             Box(Modifier.fillMaxWidth().padding(top = 4.dp)) {
                 OutlinedButton(
                     onClick = { expanded = true },
-                    modifier = Modifier.fillMaxWidth().height(38.dp),
+                    modifier = Modifier.fillMaxWidth().height(48.dp),
                     shape = RoundedCornerShape(9.dp)
                 ) {
-                    Text("${displayLabels[speaker] ?: speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f))
+                    Text("${displayLabels[speaker] ?: speaker.label} ($count)  →  ${voiceDisplayName(selected)} ▾", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f))
                     when {
-                        onlineMode && isNaraSelectableVoice(selected) -> Text("Nara ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
-                        installedVoices[yelinvoicePackId(selected)] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 9.sp)
-                        downloadingVoices[yelinvoicePackId(selected)] != null -> Text("${((downloadingVoices[yelinvoicePackId(selected)] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
-                        else -> Text("Download", color = Color(0xFFFFD27D), fontSize = 9.sp)
+                        isNaraSelectableVoice(selected) -> Text("Nara ready", color = Color(0xFF8DE7B0), fontSize = 11.sp)
+                        installedVoices[yelinvoicePackId(selected)] == true -> Text("Ready", color = Color(0xFF8DE7B0), fontSize = 11.sp)
+                        downloadingVoices[yelinvoicePackId(selected)] != null -> Text("${((downloadingVoices[yelinvoicePackId(selected)] ?: 0f) * 100).toInt()}%", color = Cyan, fontSize = 11.sp)
+                        else -> Text("Download", color = Color(0xFFFFD27D), fontSize = 11.sp)
                     }
                 }
                 DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
@@ -2275,8 +2231,8 @@ private fun SpeakerVoiceAssignments(
                         DropdownMenuItem(
                             text = {
                                 Column {
-                                    Text(if (selected == option.id) "✓ ${option.displayName}" else option.displayName, color = if (selected == option.id) Cyan else Color.White, fontSize = 11.sp)
-                                    Text(if (pack == null) "Nara online voice ID" else pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                                    Text(if (selected == option.id) "✓ ${option.displayName}" else option.displayName, color = if (selected == option.id) Cyan else Color.White, fontSize = 12.sp)
+                                    Text(if (pack == null) "Nara online voice ID" else pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 11.sp)
                                 }
                             },
                             onClick = {
@@ -2297,25 +2253,27 @@ private fun VoicePackDownloadManager(
     installedVoices: Map<String, Boolean>,
     resumableVoices: Map<String, Boolean>,
     downloadingVoices: Map<String, Float>,
-    onDownloadVoice: (String) -> Unit
+    onDownloadVoice: (String) -> Unit,
+    startExpanded: Boolean = false,
+    horizontalPadding: androidx.compose.ui.unit.Dp = 12.dp
 ) {
-    var expanded by remember { mutableStateOf(false) }
+    var expanded by remember { mutableStateOf(startExpanded) }
     Column(
-        Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 5.dp)
+        Modifier.fillMaxWidth().padding(horizontal = horizontalPadding, vertical = 5.dp)
             .clip(RoundedCornerShape(14.dp)).background(Color(0xFF1B1F2C))
             .border(1.dp, Color(0xFF30384B), RoundedCornerShape(14.dp))
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Row(Modifier.fillMaxWidth().clickable { expanded = !expanded }, verticalAlignment = Alignment.CenterVertically) {
             Column(Modifier.weight(1f)) {
-                Text("OFFLINE VOICE PACKS", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
-                Text("Download once · use without internet", color = Color(0xFFA7ACBC), fontSize = 10.sp)
+                Text("OFFLINE VOICE PACKS", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.sp)
+                Text("Download once · use without internet", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             }
-            Text(if (expanded) "Hide ▲" else "Manage ▼", color = Cyan, fontSize = 10.sp, fontWeight = FontWeight.Bold)
+            Text(if (expanded) "Hide ▲" else "Manage ▼", color = Cyan, fontSize = 12.sp, fontWeight = FontWeight.Bold)
         }
         if (expanded) {
             Spacer(Modifier.height(5.dp))
-            Text("NC Voice styles share four base packs. Download only the packs you need.", color = Color(0xFF858DA3), fontSize = 9.sp)
+            Text("NC Voice styles share four base packs. Download only the packs you need.", color = Color(0xFF858DA3), fontSize = 11.sp)
             YelinvoiceVoicePacks.forEach { pack ->
                 val progress = downloadingVoices[pack.id]
                 val installed = installedVoices[pack.id] == true
@@ -2326,21 +2284,21 @@ private fun VoicePackDownloadManager(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(Modifier.weight(1f)) {
-                        Text(pack.displayName, color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        Text("${pack.sizeLabel} · ${YelinvoiceVoiceOptions.count { it.packId == pack.id }} styles", color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                        Text(pack.displayName, color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        Text("${pack.sizeLabel} · ${YelinvoiceVoiceOptions.count { it.packId == pack.id }} styles", color = Color(0xFFA7ACBC), fontSize = 11.sp)
                     }
                     when {
-                        installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                        installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                         progress != null -> Column(horizontalAlignment = Alignment.End) {
-                            Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                            Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 11.sp, fontWeight = FontWeight.Bold)
                             LinearProgressIndicator(progress = { progress }, modifier = Modifier.width(72.dp).height(4.dp).clip(RoundedCornerShape(3.dp)), color = Cyan, trackColor = Color(0xFF41485B))
                         }
                         else -> OutlinedButton(
                             onClick = { onDownloadVoice(pack.id) },
-                            modifier = Modifier.height(30.dp),
+                            modifier = Modifier.height(48.dp),
                             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 9.dp),
                             shape = RoundedCornerShape(8.dp)
-                        ) { Text(if (resumable) "Resume" else "Download", fontSize = 9.sp) }
+                        ) { Text(if (resumable) "Resume" else "Download", fontSize = 11.sp) }
                     }
                 }
             }
@@ -2366,7 +2324,7 @@ private fun AllSubtitleVoicePicker(
         Box(Modifier.fillMaxWidth().padding(top = 3.dp)) {
             Button(
                 onClick = { allVoiceMenuExpanded = true },
-                modifier = Modifier.fillMaxWidth().height(36.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF245E6A)),
                 contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 10.dp),
                 shape = RoundedCornerShape(8.dp)
@@ -2374,10 +2332,10 @@ private fun AllSubtitleVoicePicker(
                 Text(
                     "All subtitles: ${allSelectedVoice?.let(::voiceDisplayName) ?: "Mixed"} ▾",
                     color = Color.White,
-                    fontSize = 10.sp,
+                    fontSize = 12.sp,
                     modifier = Modifier.weight(1f)
                 )
-                Text("Apply to all", color = Color(0xFFB7F6FF), fontSize = 9.sp)
+                Text("Apply to all", color = Color(0xFFB7F6FF), fontSize = 11.sp)
             }
             DropdownMenu(expanded = allVoiceMenuExpanded, onDismissRequest = { allVoiceMenuExpanded = false }) {
                 YelinvoiceVoiceOptions.forEach { option ->
@@ -2392,10 +2350,10 @@ private fun AllSubtitleVoicePicker(
                                 Text(
                                     if (selected) "✓ ${option.displayName}" else option.displayName,
                                     color = if (selected) Cyan else Color.White,
-                                    fontSize = 11.sp,
+                                    fontSize = 12.sp,
                                     fontWeight = FontWeight.Bold
                                 )
-                                Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 9.sp)
+                                Text(pack.sizeLabel, color = Color(0xFFA7ACBC), fontSize = 11.sp)
                             }
                         },
                         onClick = {
@@ -2404,14 +2362,14 @@ private fun AllSubtitleVoicePicker(
                         },
                         trailingIcon = {
                             when {
-                                installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 8.sp)
-                                progress != null -> Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 9.sp)
+                                installed -> Text("Offline ready", color = Color(0xFF8DE7B0), fontSize = 10.sp)
+                                progress != null -> Text("${(progress * 100).toInt()}%", color = Cyan, fontSize = 11.sp)
                                 else -> OutlinedButton(
                                     onClick = { onDownloadVoice(option.id) },
                                     modifier = Modifier.height(29.dp),
                                     contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 7.dp),
                                     shape = RoundedCornerShape(7.dp)
-                                ) { Text(if (resumable) "Resume" else "Download", fontSize = 8.sp) }
+                                ) { Text(if (resumable) "Resume" else "Download", fontSize = 10.sp) }
                             }
                         }
                     )
@@ -2450,7 +2408,7 @@ private fun SubtitleVoiceCard(
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text("${formatDubbingTime(cue.startMs)} – ${formatDubbingTime(cue.endMs)}", color = if (active) Cyan else Color(0xFFA8AFC0), fontSize = 12.sp, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
             if (recordedFile != null) {
-                IconButton(onClick = { onPlayStop(index) }, modifier = Modifier.size(34.dp)) {
+                IconButton(onClick = { onPlayStop(index) }, modifier = Modifier.size(44.dp)) {
                     Icon(if (playing) Icons.Default.Stop else Icons.Default.PlayArrow, "Play or stop recorded voice", tint = Cyan, modifier = Modifier.size(18.dp))
                 }
             } else Icon(Icons.Default.GraphicEq, null, tint = Color(0xFFB3B9CB), modifier = Modifier.size(19.dp))
@@ -2462,26 +2420,27 @@ private fun SubtitleVoiceCard(
             }
             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 5.dp)) {
                 AudioWaveform(Modifier.weight(1f).height(24.dp), playing)
-                Text(formatDubbingTime(duration), color = Cyan, fontSize = 10.sp, modifier = Modifier.padding(start = 8.dp))
+                Text(formatDubbingTime(duration), color = Cyan, fontSize = 12.sp, modifier = Modifier.padding(start = 8.dp))
             }
         }
         var voiceMenuExpanded by remember { mutableStateOf(false) }
         Box(Modifier.fillMaxWidth().padding(top = 7.dp)) {
             Button(
                 onClick = { onVoiceMenuOpen(); voiceMenuExpanded = true },
-                modifier = Modifier.fillMaxWidth().height(40.dp),
+                modifier = Modifier.fillMaxWidth().height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF30364A)),
                 shape = RoundedCornerShape(10.dp)
             ) {
-                Text("Voice: ${voiceDisplayName(selectedVoice)} ▾", color = Color.White, fontSize = 11.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
+                Text("Voice: ${voiceDisplayName(selectedVoice)} ▾", color = Color.White, fontSize = 12.sp, modifier = Modifier.weight(1f), textAlign = TextAlign.Start)
                 Text(
                     when {
                         voiceDownloadProgress != null -> "Downloading ${(voiceDownloadProgress * 100).toInt()}%"
+                        isNaraSelectableVoice(selectedVoice) -> "Online ready"
                         voicePackInstalled -> "Offline ready"
                         else -> "Download required"
                     },
-                    color = if (voicePackInstalled) Color(0xFF8DE7B0) else Color(0xFFFFD37D),
-                    fontSize = 8.sp
+                    color = if (voicePackInstalled || isNaraSelectableVoice(selectedVoice)) Color(0xFF8DE7B0) else Color(0xFFFFD37D),
+                    fontSize = 12.sp
                 )
             }
             DropdownMenu(expanded = voiceMenuExpanded, onDismissRequest = { voiceMenuExpanded = false }) {
@@ -2494,7 +2453,7 @@ private fun SubtitleVoiceCard(
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth().padding(top = 4.dp)) {
-            Text("Speed", color = Color(0xFFA7ACBC), fontSize = 10.sp, modifier = Modifier.width(42.dp))
+            Text("Speed", color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.width(42.dp))
             Slider(
                 value = speed,
                 onValueChange = { onSpeedChange(index, it) },
@@ -2502,7 +2461,7 @@ private fun SubtitleVoiceCard(
                 steps = 14,
                 modifier = Modifier.weight(1f)
             )
-            Text("%.2fx".format(speed), color = Cyan, fontSize = 11.sp, modifier = Modifier.width(42.dp), textAlign = TextAlign.End)
+            Text("%.2fx".format(speed), color = Cyan, fontSize = 12.sp, modifier = Modifier.width(42.dp), textAlign = TextAlign.End)
         }
         Spacer(Modifier.height(7.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2511,17 +2470,17 @@ private fun SubtitleVoiceCard(
                 onClick = { onGenerate(index) },
                 enabled = !generating,
                 interactionSource = genInteraction,
-                modifier = genSnappy.weight(1f).height(42.dp),
+                modifier = genSnappy.weight(1f).height(48.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1C7480)),
                 shape = RoundedCornerShape(11.dp)
             ) {
                 Icon(Icons.Default.GraphicEq, null, modifier = Modifier.size(17.dp))
                 Spacer(Modifier.width(5.dp))
-                Text(if (generating) "Generating $generationProgress% $generationPhase" else "Generate voice", fontSize = 10.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+                Text(if (generating) "Generating $generationProgress% $generationPhase" else "Generate voice", fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1)
             }
             if (recordedFile != null) {
                 val (remInteraction, remSnappy) = rememberSnappyButton()
-                TextButton(onClick = { onRemove(index) }, interactionSource = remInteraction, modifier = remSnappy.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 10.sp) }
+                TextButton(onClick = { onRemove(index) }, interactionSource = remInteraction, modifier = remSnappy.widthIn(min = 68.dp)) { Text("Remove", color = Color(0xFFCF9DA6), fontSize = 12.sp) }
             }
         }
         if (generating) {
@@ -2531,7 +2490,7 @@ private fun SubtitleVoiceCard(
                 color = Cyan,
                 trackColor = Color(0xFF41485B)
             )
-            Text("Progress test: $generationProgress% $generationPhase • Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 8.sp)
+            Text("Progress test: $generationProgress% $generationPhase • Logcat: YelinvoiceTTS", color = Color(0xFF858DA3), fontSize = 10.sp)
         }
     }
 }
