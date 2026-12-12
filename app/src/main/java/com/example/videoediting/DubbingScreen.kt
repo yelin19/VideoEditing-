@@ -143,6 +143,7 @@ import java.nio.ByteBuffer
 import java.nio.ByteOrder
 import java.nio.charset.StandardCharsets
 import java.util.concurrent.ConcurrentHashMap
+import org.json.JSONArray
 import kotlin.math.abs
 import kotlin.math.sin
 
@@ -151,6 +152,36 @@ private val DubbingCard = Color(0xFF262B3B)
 private val TimelineTrack = Color(0xFF30364A)
 private val Cyan = Color(0xFF62E8FF)
 private val Violet = Color(0xFFB887FF)
+private fun naraRemoteVoiceOptions(voices: List<NaraRemoteVoice>): List<YelinvoiceVoiceOption> = voices.map { voice ->
+    val details = listOf(voice.category, voice.gender).filter { it.isNotBlank() }.joinToString(" · ")
+    YelinvoiceVoiceOption(
+        id = voice.voiceId,
+        packId = "nara",
+        displayName = listOf(voice.name, details).filter { it.isNotBlank() }.joinToString(" · ")
+    )
+}
+private fun naraRemoteVoicesFromJson(raw: String): List<NaraRemoteVoice> = runCatching {
+    val array = JSONArray(raw)
+    buildList {
+        for (index in 0 until array.length()) {
+            val item = array.optJSONObject(index) ?: continue
+            val id = item.optString("voice_id").trim()
+            if (id.isBlank()) continue
+            add(NaraRemoteVoice(id, item.optString("name", id), item.optString("category"), item.optString("gender"), item.optString("description")))
+        }
+    }
+}.getOrDefault(emptyList())
+private fun naraRemoteVoicesToJson(voices: List<NaraRemoteVoice>): String = JSONArray().apply {
+    voices.forEach { voice ->
+        put(org.json.JSONObject().apply {
+            put("voice_id", voice.voiceId)
+            put("name", voice.name)
+            put("category", voice.category)
+            put("gender", voice.gender)
+            put("description", voice.description)
+        })
+    }
+}.toString()
 private fun voiceDisplayName(id: String): String =
     if (id in YelinvoiceVoices) "${yelinvoiceDisplayName(id)} (Offline)" else yelinvoiceDisplayName(id)
 private fun defaultVoiceForSpeaker(speaker: SpeakerType, online: Boolean): String = if (online) {
@@ -217,7 +248,11 @@ internal fun DubbingScreen(
     val naraMini2Mode = true
     var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "")?.takeIf { it.isNotBlank() } ?: "https://naraaudio.app") }
     var naraApiKey by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("api_key", "") ?: "") }
-    var remoteNaraVoices by remember { mutableStateOf<List<NaraRemoteVoice>>(emptyList()) }
+    val cachedNaraVoices = remember(naraPrefs) { naraRemoteVoicesFromJson(naraPrefs.getString("remote_voices", "") ?: "") }
+    if (NaraRemoteVoiceOptions.isEmpty() && cachedNaraVoices.isNotEmpty()) {
+        NaraRemoteVoiceOptions = naraRemoteVoiceOptions(cachedNaraVoices)
+    }
+    var remoteNaraVoices by remember(naraPrefs) { mutableStateOf(cachedNaraVoices) }
     var naraAccount by remember { mutableStateOf<NaraUserAccount?>(null) }
     var naraCatalogLoading by remember { mutableStateOf(false) }
     val voiceSelections = remember {
@@ -338,14 +373,8 @@ internal fun DubbingScreen(
             val accountResult = client.fetchUserAccount()
             voicesResult.onSuccess { voices ->
                 remoteNaraVoices = voices
-                NaraRemoteVoiceOptions = voices.map { voice ->
-                    val details = listOf(voice.category, voice.gender).filter { it.isNotBlank() }.joinToString(" · ")
-                    YelinvoiceVoiceOption(
-                        id = voice.voiceId,
-                        packId = "nara",
-                        displayName = listOf(voice.name, details).filter { it.isNotBlank() }.joinToString(" · ")
-                    )
-                }
+                NaraRemoteVoiceOptions = naraRemoteVoiceOptions(voices)
+                naraPrefs.edit().putString("remote_voices", naraRemoteVoicesToJson(voices)).apply()
             }
             accountResult.onSuccess { account -> naraAccount = account }
             naraCatalogLoading = false
@@ -358,7 +387,7 @@ internal fun DubbingScreen(
     }
 
     LaunchedEffect(showNaraSettings) {
-        if (showNaraSettings && naraApiKey.isNotBlank() && remoteNaraVoices.isEmpty()) refreshNaraCatalog()
+        if (showNaraSettings && naraApiKey.isNotBlank()) refreshNaraCatalog()
     }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
