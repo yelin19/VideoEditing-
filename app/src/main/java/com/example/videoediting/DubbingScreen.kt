@@ -90,6 +90,7 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.PasswordVisualTransformation
@@ -198,6 +199,7 @@ internal fun DubbingScreen(
     onBack: () -> Unit
 ) {
     val context = LocalContext.current
+    val keyboardController = LocalSoftwareKeyboardController.current
     val dubbingScope = rememberCoroutineScope()
     var cues by remember { mutableStateOf(initialCues) }
     val voicePaths = remember {
@@ -992,7 +994,6 @@ internal fun DubbingScreen(
             }
 
             screenMessage?.let { Text(it, color = Color(0xFFA7ACBC), fontSize = 12.sp, modifier = Modifier.padding(bottom = 4.dp)) }
-        }
 
         if (cues.isEmpty()) {
             Column(Modifier.fillMaxWidth().padding(24.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -1226,6 +1227,7 @@ internal fun DubbingScreen(
             )
             }
         }
+        }
 
         if (showDictionaryEditor) {
             AlertDialog(
@@ -1300,7 +1302,7 @@ internal fun DubbingScreen(
         if (showNaraSettings) {
             Dialog(onDismissRequest = { showNaraSettings = false }) {
                 Surface(color = DubbingCard, shape = RoundedCornerShape(22.dp), modifier = Modifier.fillMaxWidth().padding(18.dp)) {
-                    Column(Modifier.verticalScroll(rememberScrollState()).padding(20.dp)) {
+        Column(Modifier.verticalScroll(rememberScrollState()).imePadding().padding(20.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Column(Modifier.weight(1f)) {
                                 Text("NARA SETTINGS", color = Violet, fontSize = 12.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.2.sp)
@@ -1324,7 +1326,10 @@ internal fun DubbingScreen(
                         )
                         Row(Modifier.fillMaxWidth().padding(top = 2.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
-                                naraPrefs.edit().putString("api_key", naraApiKey.trim()).apply()
+                                val savedKey = naraApiKey.trim()
+                                naraApiKey = savedKey
+                                naraPrefs.edit().putString("api_key", savedKey).commit()
+                                keyboardController?.hide()
                                 screenMessage = if (naraApiKey.isBlank()) {
                                     "Nara API key ကို ဖျက်ပြီးပါပြီ။"
                                 } else {
@@ -1347,12 +1352,15 @@ internal fun DubbingScreen(
                         )
                         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.End) {
                             TextButton(onClick = {
+                                val savedKey = naraApiKey.trim()
                                 naraPrefs.edit()
                                     .putString("proxy_url", naraProxyUrl.trim())
-                                    .putString("api_key", naraApiKey.trim())
+                                    .putString("api_key", savedKey)
                                     .putBoolean("online_mode", naraOnlineMode)
                                     .putBoolean("mini2_mode", naraMini2Mode)
-                                    .apply()
+                                    .commit()
+                                naraApiKey = savedKey
+                                keyboardController?.hide()
                                 screenMessage = "Nara settings ကို သိမ်းပြီးပါပြီ။"
                                 showNaraSettings = false
                             }) { Text("Save", color = Violet, fontWeight = FontWeight.Bold) }
