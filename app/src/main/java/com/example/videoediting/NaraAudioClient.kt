@@ -8,7 +8,21 @@ import java.net.URLEncoder
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import org.json.JSONArray
 import org.json.JSONObject
+
+internal data class NaraRemoteVoice(
+    val voiceId: String,
+    val name: String,
+    val category: String,
+    val gender: String,
+    val description: String
+)
+
+internal data class NaraUserAccount(
+    val balance: String,
+    val charsPerCredit: Int
+)
 
 /**
  * Nara TTS client for a server-side proxy.
@@ -22,6 +36,66 @@ internal class NaraAudioClient(
     private val apiKey: String = ""
 ) {
     private val normalizedBaseUrl = baseUrl.trim().trimEnd('/')
+
+    suspend fun fetchVoices(): Result<List<NaraRemoteVoice>> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val json = getJson("$normalizedBaseUrl/api/v1/voices")
+                val voices = json.optJSONArray("voices") ?: JSONArray()
+                buildList {
+                    for (index in 0 until voices.length()) {
+                        val item = voices.optJSONObject(index) ?: continue
+                        val voiceId = item.optString("voice_id").trim()
+                        if (voiceId.isBlank()) continue
+                        add(
+                            NaraRemoteVoice(
+                                voiceId = voiceId,
+                                name = item.optString("name", voiceId).trim().ifBlank { voiceId },
+                                category = item.optString("category").trim(),
+                                gender = item.optString("gender").trim(),
+                                description = item.optString("description").trim()
+                            )
+                        )
+                    }
+                }
+            }
+        }
+
+    suspend fun fetchUserAccount(): Result<NaraUserAccount> =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+            runCatching {
+                val json = getJson("$normalizedBaseUrl/api/v1/user")
+                NaraUserAccount(
+                    balance = json.opt("balance")?.toString()?.takeIf { it != "null" } ?: "—",
+                    charsPerCredit = json.optInt("chars_per_credit", 0)
+                )
+            }
+        }
+
+    private fun getJson(endpoint: String): JSONObject {
+        require(endpoint.startsWith("https://")) { "Nara REST URL သည် https:// ဖြင့် စရပါမည်" }
+        val connection = (URL(endpoint).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            connectTimeout = 20_000
+            readTimeout = 60_000
+            setRequestProperty("Accept", "application/json")
+            if (apiKey.isNotBlank()) setRequestProperty("Authorization", "Bearer ${apiKey.trim()}")
+        }
+        return try {
+            val responseCode = connection.responseCode
+            val body = (if (responseCode in 200..299) connection.inputStream else connection.errorStream)
+                ?.bufferedReader()?.use { it.readText() }.orEmpty()
+            if (responseCode !in 200..299) {
+                val detail = runCatching { JSONObject(body).optJSONObject("error")?.optString("message") }
+                    .getOrNull()?.takeIf { it.isNotBlank() }
+                    ?: body.take(240).ifBlank { "HTTP $responseCode" }
+                error("Nara REST error ($responseCode): $detail")
+            }
+            JSONObject(body)
+        } finally {
+            connection.disconnect()
+        }
+    }
 
     suspend fun synthesizeToFile(
         voiceId: String,

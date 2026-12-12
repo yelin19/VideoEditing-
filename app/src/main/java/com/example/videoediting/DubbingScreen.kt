@@ -217,6 +217,9 @@ internal fun DubbingScreen(
     val naraMini2Mode = true
     var naraProxyUrl by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("proxy_url", "")?.takeIf { it.isNotBlank() } ?: "https://naraaudio.app") }
     var naraApiKey by remember(naraPrefs) { mutableStateOf(naraPrefs.getString("api_key", "") ?: "") }
+    var remoteNaraVoices by remember { mutableStateOf<List<NaraRemoteVoice>>(emptyList()) }
+    var naraAccount by remember { mutableStateOf<NaraUserAccount?>(null) }
+    var naraCatalogLoading by remember { mutableStateOf(false) }
     val voiceSelections = remember {
         mutableStateMapOf<Int, String>().apply {
             putAll(initialVoiceSelections.filterValues { id ->
@@ -320,6 +323,43 @@ internal fun DubbingScreen(
         }
     }
     val downloadingVoices = remember { mutableStateMapOf<String, Float>() }
+
+    fun refreshNaraCatalog(apiKeyOverride: String? = null) {
+        val key = (apiKeyOverride ?: naraApiKey).trim()
+        val baseUrl = naraProxyUrl.trim()
+        if (key.isBlank()) {
+            screenMessage = "Nara voice စာရင်းကြည့်ရန် Settings ထဲမှာ API key ကို အရင် Save လုပ်ပါ။"
+            return
+        }
+        naraCatalogLoading = true
+        dubbingScope.launch {
+            val client = NaraAudioClient(baseUrl, key)
+            val voicesResult = client.fetchVoices()
+            val accountResult = client.fetchUserAccount()
+            voicesResult.onSuccess { voices ->
+                remoteNaraVoices = voices
+                NaraRemoteVoiceOptions = voices.map { voice ->
+                    val details = listOf(voice.category, voice.gender).filter { it.isNotBlank() }.joinToString(" · ")
+                    YelinvoiceVoiceOption(
+                        id = voice.voiceId,
+                        packId = "nara",
+                        displayName = listOf(voice.name, details).filter { it.isNotBlank() }.joinToString(" · ")
+                    )
+                }
+            }
+            accountResult.onSuccess { account -> naraAccount = account }
+            naraCatalogLoading = false
+            screenMessage = when {
+                voicesResult.isSuccess && accountResult.isSuccess -> "Nara voice ${remoteNaraVoices.size} ခုနှင့် account balance ကို update လုပ်ပြီးပါပြီ။"
+                voicesResult.isSuccess -> "Nara voice ${remoteNaraVoices.size} ခုကို update လုပ်ပြီးပါပြီ။ Account မရနိုင်ပါ။"
+                else -> "Nara voice စာရင်း မရနိုင်ပါ: ${voicesResult.exceptionOrNull()?.message ?: "unknown error"}"
+            }
+        }
+    }
+
+    LaunchedEffect(showNaraSettings) {
+        if (showNaraSettings && naraApiKey.isNotBlank() && remoteNaraVoices.isEmpty()) refreshNaraCatalog()
+    }
     val activeIndex = cues.indexOfFirst { positionMs >= it.startMs && positionMs < it.endMs }.let { if (it < 0) 0 else it }
     val latestActivePlayer = rememberUpdatedState(activePlayer)
 
@@ -1330,6 +1370,7 @@ internal fun DubbingScreen(
                                 naraApiKey = savedKey
                                 naraPrefs.edit().putString("api_key", savedKey).commit()
                                 keyboardController?.hide()
+                                refreshNaraCatalog(savedKey)
                                 screenMessage = if (naraApiKey.isBlank()) {
                                     "Nara API key ကို ဖျက်ပြီးပါပြီ။"
                                 } else {
@@ -1341,6 +1382,31 @@ internal fun DubbingScreen(
                         }
                         Text("Model: nara-mini-2 · streaming PCM → WAV", color = Color(0xFFB7F6FF), fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                         Text("Voice assignment ထဲက role row ကိုနှိပ်ပြီး Nara voice ကို ရွေးပါ။", color = Color(0xFFB7F6FF), fontSize = 11.sp, modifier = Modifier.padding(top = 10.dp))
+                        Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(Modifier.weight(1f)) {
+                                Text("Nara account", color = Color.White, fontSize = 11.sp, fontWeight = FontWeight.Bold)
+                                Text(
+                                    naraAccount?.let { "Balance: ${it.balance} · ${it.charsPerCredit} chars/credit" }
+                                        ?: "Voice list မရသေးပါ",
+                                    color = Color(0xFFA7ACBC), fontSize = 10.sp
+                                )
+                            }
+                            TextButton(
+                                onClick = { refreshNaraCatalog() },
+                                enabled = !naraCatalogLoading
+                            ) { Text(if (naraCatalogLoading) "Loading…" else "Refresh voices", color = Violet, fontSize = 11.sp) }
+                        }
+                        if (remoteNaraVoices.isNotEmpty()) {
+                            Text("REMOTE VOICES (${remoteNaraVoices.size})", color = Violet, fontSize = 10.sp, fontWeight = FontWeight.Bold, modifier = Modifier.padding(top = 6.dp))
+                            remoteNaraVoices.forEach { voice ->
+                                Text(
+                                    "${voice.name}  ·  ID: ${voice.voiceId}",
+                                    color = Color.White,
+                                    fontSize = 9.sp,
+                                    modifier = Modifier.padding(start = 8.dp, top = 2.dp)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(10.dp))
                         VoicePackDownloadManager(
                             installedVoices = installedVoices.toMap(),
@@ -1361,6 +1427,7 @@ internal fun DubbingScreen(
                                     .commit()
                                 naraApiKey = savedKey
                                 keyboardController?.hide()
+                                refreshNaraCatalog(savedKey)
                                 screenMessage = "Nara settings ကို သိမ်းပြီးပါပြီ။"
                                 showNaraSettings = false
                             }) { Text("Save", color = Violet, fontWeight = FontWeight.Bold) }

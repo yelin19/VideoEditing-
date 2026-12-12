@@ -18,6 +18,8 @@ internal val NaraVoiceOptions = listOf(
 )
 
 internal val NaraVoiceIds = NaraVoiceOptions.map { it.id }
+/** Voices returned by GET /api/v1/voices during this app session. */
+internal var NaraRemoteVoiceOptions: List<YelinvoiceVoiceOption> = emptyList()
 internal val NaraVoiceGroups = listOf(
     "လူအို" to listOf("u-hla-than"),
     "ဖွားအို" to listOf("eaindar", "dawdaw"),
@@ -26,12 +28,14 @@ internal val NaraVoiceGroups = listOf(
     "ကလေး(မ)" to listOf("meemee", "kyipyar"),
     "ကလေး(ကျား)" to listOf("tharthar")
 )
-internal fun naraVoiceOption(id: String): YelinvoiceVoiceOption? = NaraVoiceOptions.firstOrNull { it.id == id }
+internal fun naraVoiceOption(id: String): YelinvoiceVoiceOption? =
+    (NaraRemoteVoiceOptions + NaraVoiceOptions).firstOrNull { it.id == id }
 /** Internal id -> id sent to the Nara API ("nara-thazin" avoids clashing with the offline Thazin pack). */
 internal fun naraApiVoiceId(id: String): String = if (id == "nara-thazin") "thazin" else id
-internal fun isNaraSelectableVoice(id: String): Boolean = id in NaraVoiceIds
+internal fun isNaraSelectableVoice(id: String): Boolean =
+    id in NaraVoiceIds || NaraRemoteVoiceOptions.any { it.id == id }
 /** Online (Nara API) and offline (downloaded packs) voices are usable together. */
 internal fun availableVoiceOptions(@Suppress("UNUSED_PARAMETER") online: Boolean = true): List<YelinvoiceVoiceOption> =
-    NaraVoiceOptions + YelinvoiceVoiceOptions
+    (NaraRemoteVoiceOptions + NaraVoiceOptions).distinctBy { it.id } + YelinvoiceVoiceOptions
 internal fun availableVoiceIds(online: Boolean): List<String> =
     availableVoiceOptions(online).map { it.id }
