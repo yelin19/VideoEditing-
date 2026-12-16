@@ -9,6 +9,7 @@ import androidx.media3.exoplayer.SeekParameters
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.BlurMaskFilter
 import android.graphics.Canvas
 import android.graphics.Color as AndroidColor
 import android.graphics.ImageDecoder
@@ -66,6 +67,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
@@ -621,7 +623,6 @@ private fun EditorScreen() {
                     Spacer(Modifier.height(8.dp)); Text("Your 9:16 video preview", color = Color(0xFFA7ACBC), fontSize = 12.sp)
                 }
                 if (warmEnabled && videoUri != null) Box(Modifier.fillMaxSize().background(Color(0xFFFF9F4C).copy(alpha = warmAmount * .48f)))
-                if (blurEnabled && videoUri != null) InteractiveBlurBox(blurRect, blurStrength, Modifier.fillMaxSize(), onChange = { blurRect = it })
                 activeLogo?.let { file ->
                     val isGif = file.extension.equals("gif", ignoreCase = true)
                     val bitmap by produceState<ImageBitmap?>(initialValue = null, file.absolutePath, isGif) {
@@ -652,7 +653,7 @@ private fun EditorScreen() {
                     derivedStateOf { activeSubtitleCue(subtitleCues, previewPositionMs, subtitleOffsetMs.toLong()) }
                 }
                 activeCue?.let { cue ->
-                    InteractiveTimedSubtitle(cue.text, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, Modifier.fillMaxSize(),
+                    InteractiveTimedSubtitle(cue.text, subtitleFontSp, subtitleColorHex, subtitlePositionX, subtitlePositionY, blurEnabled, blurStrength, Modifier.fillMaxSize(),
                         onMove = { x, y -> subtitlePositionX = x; subtitlePositionY = y })
                 }
                 Box(Modifier.fillMaxSize().border(3.dp, Color(AndroidColor.parseColor(borderColorHex)), RoundedCornerShape(18.dp)))
@@ -797,13 +798,10 @@ private fun EditorScreen() {
             }
         }
         Spacer(Modifier.height(10.dp))
-        SectionTitle("SUBTITLE COVER")
-        SettingSwitch("Show adjustable blur box", "Drag anywhere inside; use the corner handle to resize", blurEnabled) { blurEnabled = it }
-        Text("Cover strength · ${(blurStrength * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
+        SectionTitle("SUBTITLE TEXT BLUR")
+        SettingSwitch("Blur subtitle text", "Blur appears only while each timed subtitle cue is visible", blurEnabled) { blurEnabled = it }
+        Text("Blur strength · ${(blurStrength * 100).roundToInt()}%", color = Color(0xFFBEC2D0), fontSize = 13.sp)
         Slider(value = blurStrength, onValueChange = { blurStrength = it }, valueRange = .15f..1f)
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-            TextButton(onClick = { blurRect = BlurRect() }) { Text("Reset blur position") }
-        }
         Spacer(Modifier.height(10.dp))
         Spacer(Modifier.height(10.dp))
         var promptsExpanded by rememberSaveable { mutableStateOf(false) }
@@ -967,11 +965,10 @@ private fun EditorScreen() {
                                 // One OverlayEffect for all overlays: a single GL pass instead of up to 6.
                                 val overlays = mutableListOf<TextureOverlay>()
                                 if (warmEnabled && warmAmount > 0f) overlays += BitmapOverlay.createStaticBitmapOverlay(makeWarmOverlay(warmAmount), fullFrameOverlaySettings())
-                                if (blurEnabled) overlays += BitmapOverlay.createStaticBitmapOverlay(makeBlurCoverOverlay(blurRect, blurStrength), fullFrameOverlaySettings())
                                 activeLogo?.takeIf { it.isFile }?.let { overlays += createLogoOverlay(it, logoPosition, logoScale) }
                                 if (scrollingCaption.isNotBlank()) overlays += ScrollingCaptionOverlay(scrollingCaption)
                                 if (subtitleCues.isNotEmpty()) overlays += TimedSubtitleOverlay(
-                                    subtitleCues, subtitleOffsetMs.toLong(), subtitleRenderFontPx, subtitleColorHex, subtitlePositionX, subtitlePositionY
+                                    subtitleCues, subtitleOffsetMs.toLong(), subtitleRenderFontPx, subtitleColorHex, subtitlePositionX, subtitlePositionY, blurEnabled, blurStrength
                                 )
                                 overlays += BitmapOverlay.createStaticBitmapOverlay(makeBorderOverlay(borderColorHex), fullFrameOverlaySettings())
                                 add(OverlayEffect(overlays))
@@ -1538,6 +1535,8 @@ private fun InteractiveTimedSubtitle(
     textColorHex: String,
     positionX: Float,
     positionY: Float,
+    blurEnabled: Boolean,
+    blurStrength: Float,
     modifier: Modifier = Modifier,
     onMove: (Float, Float) -> Unit
 ) {
@@ -1587,7 +1586,8 @@ private fun InteractiveTimedSubtitle(
                     }
                 }
         ) {
-            Box(Modifier.clip(RoundedCornerShape(5.dp)).background(Color(0xFF3569B8)).padding(horizontal = 8.dp, vertical = 4.dp)) {
+            // Blur the subtitle glyphs only; leave the video visible underneath.
+            Box((if (blurEnabled) Modifier.blur((1.5f + blurStrength.coerceIn(0f, 1f) * 5f).dp) else Modifier).padding(horizontal = 8.dp, vertical = 4.dp)) {
             Text(
                 text = displayText,
                 color = Color(AndroidColor.parseColor(textColorHex)),
@@ -1654,7 +1654,9 @@ private class TimedSubtitleOverlay(
     fontSizePx: Float,
     textColorHex: String,
     private val horizontalPosition: Float,
-    private val verticalPosition: Float
+    private val verticalPosition: Float,
+    private val blurEnabled: Boolean,
+    private val blurStrength: Float
 ) : BitmapOverlay() {
     private val bitmap = Bitmap.createBitmap(OUTPUT_WIDTH, OUTPUT_HEIGHT, Bitmap.Config.ARGB_8888)
     private val canvas = Canvas(bitmap)
@@ -1686,9 +1688,11 @@ private class TimedSubtitleOverlay(
         val top = centerY - textBlockHeight / 2f
         val metrics = paint.fontMetrics
         val firstBaseline = top + (lineHeight - (metrics.descent - metrics.ascent)) / 2f - metrics.ascent
-        val widestLine = lines.maxOfOrNull { paint.measureText(it) } ?: 0f
-        val background = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = AndroidColor.rgb(53, 105, 184) }
-        canvas.drawRoundRect(RectF(centerX - widestLine / 2f - 18f, top - 8f, centerX + widestLine / 2f + 18f, top + textBlockHeight + 8f), 10f, 10f, background)
+        // The active cue timing gates this overlay. Blur the glyphs only instead of
+        // covering the video with the previous large blue subtitle rectangle.
+        val blur = if (blurEnabled) BlurMaskFilter((paint.textSize * (.035f + blurStrength.coerceIn(0f, 1f) * .075f)).coerceIn(1.5f, 8f), BlurMaskFilter.Blur.NORMAL) else null
+        paint.maskFilter = blur
+        outlinePaint.maskFilter = blur
         lines.forEachIndexed { index, line ->
             val baseline = firstBaseline + index * lineHeight
             canvas.drawText(line, centerX, baseline, outlinePaint)
