@@ -1342,7 +1342,9 @@ internal fun VideoPreview(
     fillVideo: Boolean = false,
     seekToMs: Long? = null,
     seekRequestKey: Int = 0,
-    positionIntervalMs: Long = 250L,
+    // Subtitle cues can be shorter than 250 ms; report playback position at video-frame cadence
+    // so millisecond timestamp ranges are not skipped by the Compose overlay.
+    positionIntervalMs: Long = 33L,
     onPlayerReady: ((ExoPlayer?) -> Unit)? = null,
     onPosition: (Long) -> Unit
 ) {

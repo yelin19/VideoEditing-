@@ -987,7 +987,7 @@ internal fun DubbingScreen(
                         fillVideo = false,
                         seekToMs = positionMs,
                         seekRequestKey = subtitleSeekRequestKey,
-                        positionIntervalMs = 100L,
+                        positionIntervalMs = 33L,
                         onPlayerReady = { exoPlayer = it },
                         onPosition = { positionMs = it }
                     )
