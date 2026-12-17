@@ -347,6 +347,7 @@ private fun EditorScreen() {
     var audioTempOutput by remember { mutableStateOf<File?>(null) }
     var audioExtractionPart by remember { mutableIntStateOf(0) }
     var audioExtractionPartCount by remember { mutableIntStateOf(0) }
+    var extractedAudioUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
     var geminiApiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var geminiBusy by remember { mutableStateOf(false) }
     var geminiStage by remember { mutableStateOf("") }
@@ -432,6 +433,7 @@ private fun EditorScreen() {
         audioExtractionProgress = 0f
         audioExtractionPart = 0
         audioExtractionPartCount = 0
+        extractedAudioUris = emptyList()
         val batchId = UUID.randomUUID().toString().take(8)
         val savedParts = mutableListOf<String>()
 
@@ -475,6 +477,7 @@ private fun EditorScreen() {
                                         extractingAudio = false
                                         audioExtractionProgress = 1f
                                         audioExtractionPart = partCount
+                                        extractedAudioUris = savedParts.map(Uri::parse)
                                         val resultText = savedParts.joinToString("\n")
                                         Toast.makeText(context, "$partCount audio part(s) saved to Documents/yelin/audio", Toast.LENGTH_LONG).show()
                                         message = "Original audio split into $partCount M4A part(s), up to 5 minutes each, and saved to Documents/yelin/audio.\n$resultText"
@@ -530,38 +533,26 @@ private fun EditorScreen() {
         }
     }
     fun generateGeminiScript() {
-        val source = videoUri ?: run { message = "Choose a video first."; return }
         val key = geminiApiKey.trim()
         if (key.isBlank()) { message = "Gemini API key ကို အရင်ထည့်ပြီး Save လုပ်ပါ။"; return }
+        val audioUri = extractedAudioUris.firstOrNull()
+            ?: run { message = "အရင်ဆုံး Extract original audio ကိုနှိပ်ပြီး audio သိမ်းပါ။ ပြီးမှ Gemini script ကို ကိုယ်တိုင်နှိပ်ပါ။"; return }
         if (geminiBusy || exporting || extractingAudio) return
-        geminiBusy = true; geminiStage = "Extracting audio"
-        val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
-        val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(source)).setRemoveVideo(true).build()
-        val composition = Composition.Builder(EditedMediaItemSequence.Builder(audioItem).build()).build()
-        runCatching {
-            Transformer.Builder(context).setAudioMimeType(MimeTypes.AUDIO_AAC)
-                .addListener(object : Transformer.Listener {
-                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
-                        screenScope.launch {
-                            runCatching {
-                                geminiStage = "Gemini script"
-                                GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", SCRIPT_TRANSCRIPTION_PROMPT)
-                            }.onSuccess { script ->
-                                subtitleScript = script; subtitleCues = parseSubtitleScript(script)
-                                voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
-                                message = "Gemini script ပြီးပါပြီ။ ${subtitleCues.size} subtitle cues ရရှိပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
-                            }.onFailure { message = "Gemini script မအောင်မြင်ပါ: ${it.message}" }
-                            temp.delete(); geminiBusy = false; geminiStage = ""
-                        }
-                    }
-                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
-                        temp.delete(); geminiBusy = false; geminiStage = ""
-                        message = "Audio extraction မအောင်မြင်ပါ: ${exportErrorDetail(exportException)}"
-                    }
-                }).build().also { it.start(composition, temp.absolutePath) }
-        }.onFailure {
+        geminiBusy = true; geminiStage = "Gemini script"
+        screenScope.launch {
+            val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
+            runCatching {
+                withContext(Dispatchers.IO) {
+                    context.contentResolver.openInputStream(audioUri)?.use { input -> temp.outputStream().use(input::copyTo) }
+                        ?: error("Extracted audio file could not be opened.")
+                }
+                GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", SCRIPT_TRANSCRIPTION_PROMPT)
+            }.onSuccess { script ->
+                subtitleScript = script; subtitleCues = parseSubtitleScript(script)
+                voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
+                message = "Gemini script ပြီးပါပြီ။ ${subtitleCues.size} subtitle cues ရရှိပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
+            }.onFailure { message = "Gemini script မအောင်မြင်ပါ: ${it.message}" }
             temp.delete(); geminiBusy = false; geminiStage = ""
-            message = "Gemini audio ပြင်ဆင်မရပါ: ${it.message}"
         }
     }
 
@@ -868,7 +859,7 @@ private fun EditorScreen() {
             }
             if (promptsExpanded) {
             Text("Gemini API workflow", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
-            Text("Video → audio extract → Gemini script → Gemini translation → voice-only generation", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+            Text("1. Extract audio manually → 2. Review/edit audio → 3. Gemini script → 4. Translate → voice-only generation", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             OutlinedTextField(
                 value = geminiApiKey,
                 onValueChange = { geminiApiKey = it },
@@ -883,8 +874,8 @@ private fun EditorScreen() {
                     prefs.edit().putString("gemini_api_key", geminiApiKey).apply()
                     message = "Gemini API key ကို ဖုန်းထဲတွင် သိမ်းပြီးပါပြီ။"
                 }, modifier = Modifier.weight(1f)) { Text("Save key", fontSize = 12.sp) }
-                Button(onClick = { generateGeminiScript() }, enabled = videoUri != null && !geminiBusy, modifier = Modifier.weight(1f)) {
-                    Text(if (geminiBusy) geminiStage else "1. Gemini script", fontSize = 12.sp)
+                Button(onClick = { generateGeminiScript() }, enabled = extractedAudioUris.isNotEmpty() && !geminiBusy, modifier = Modifier.weight(1f)) {
+                    Text(if (geminiBusy) geminiStage else "3. Gemini script", fontSize = 12.sp)
                 }
             }
             Button(onClick = { translateWithGemini() }, enabled = subtitleScript.isNotBlank() && !geminiBusy, modifier = Modifier.fillMaxWidth()) {
