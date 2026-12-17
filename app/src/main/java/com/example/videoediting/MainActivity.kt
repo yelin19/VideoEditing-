@@ -347,6 +347,9 @@ private fun EditorScreen() {
     var audioTempOutput by remember { mutableStateOf<File?>(null) }
     var audioExtractionPart by remember { mutableIntStateOf(0) }
     var audioExtractionPartCount by remember { mutableIntStateOf(0) }
+    var geminiApiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
+    var geminiBusy by remember { mutableStateOf(false) }
+    var geminiStage by remember { mutableStateOf("") }
 
     fun resetEditorAfterExport() {
         videoUri = null
@@ -526,6 +529,59 @@ private fun EditorScreen() {
             }
         }
     }
+    fun generateGeminiScript() {
+        val source = videoUri ?: run { message = "Choose a video first."; return }
+        val key = geminiApiKey.trim()
+        if (key.isBlank()) { message = "Gemini API key ကို အရင်ထည့်ပြီး Save လုပ်ပါ။"; return }
+        if (geminiBusy || exporting || extractingAudio) return
+        geminiBusy = true; geminiStage = "Extracting audio"
+        val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
+        val audioItem = EditedMediaItem.Builder(MediaItem.fromUri(source)).setRemoveVideo(true).build()
+        val composition = Composition.Builder(EditedMediaItemSequence.Builder(audioItem).build()).build()
+        runCatching {
+            Transformer.Builder(context).setAudioMimeType(MimeTypes.AUDIO_AAC)
+                .addListener(object : Transformer.Listener {
+                    override fun onCompleted(composition: Composition, exportResult: ExportResult) {
+                        screenScope.launch {
+                            runCatching {
+                                geminiStage = "Gemini script"
+                                GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", SCRIPT_TRANSCRIPTION_PROMPT)
+                            }.onSuccess { script ->
+                                subtitleScript = script; subtitleCues = parseSubtitleScript(script)
+                                voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
+                                message = "Gemini script ပြီးပါပြီ။ ${subtitleCues.size} subtitle cues ရရှိပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
+                            }.onFailure { message = "Gemini script မအောင်မြင်ပါ: ${it.message}" }
+                            temp.delete(); geminiBusy = false; geminiStage = ""
+                        }
+                    }
+                    override fun onError(composition: Composition, exportResult: ExportResult, exportException: ExportException) {
+                        temp.delete(); geminiBusy = false; geminiStage = ""
+                        message = "Audio extraction မအောင်မြင်ပါ: ${exportErrorDetail(exportException)}"
+                    }
+                }).build().also { it.start(composition, temp.absolutePath) }
+        }.onFailure {
+            temp.delete(); geminiBusy = false; geminiStage = ""
+            message = "Gemini audio ပြင်ဆင်မရပါ: ${it.message}"
+        }
+    }
+
+    fun translateWithGemini() {
+        val key = geminiApiKey.trim()
+        if (key.isBlank()) { message = "Gemini API key ကို အရင်ထည့်ပြီး Save လုပ်ပါ။"; return }
+        if (subtitleScript.isBlank()) { message = "အရင်ဆုံး Gemini script ထုတ်ပါ။"; return }
+        if (geminiBusy) return
+        geminiBusy = true; geminiStage = "Gemini translation"
+        screenScope.launch {
+            runCatching { GeminiApiClient(key).translateScript(subtitleScript, SCRIPT_TRANSLATION_PROMPT) }
+                .onSuccess { translated ->
+                    subtitleScript = translated; subtitleCues = parseSubtitleScript(translated)
+                    voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
+                    message = "ဘာသာပြန်ပြီးပါပြီ။ Voice Dubbing ထဲဝင်ပြီး All Generate voice ကိုနှိပ်ပါ။"
+                }.onFailure { message = "Gemini ဘာသာပြန်မအောင်မြင်ပါ: ${it.message}" }
+            geminiBusy = false; geminiStage = ""
+        }
+    }
+
     val subtitlePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri != null) runCatching {
             context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use { it.readText() }
@@ -811,6 +867,29 @@ private fun EditorScreen() {
                 Icon(if (promptsExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = null, tint = Color(0xFFB7C0D8))
             }
             if (promptsExpanded) {
+            Text("Gemini API workflow", color = Color.White, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+            Text("Video → audio extract → Gemini script → Gemini translation → voice-only generation", color = Color(0xFFA7ACBC), fontSize = 12.sp)
+            OutlinedTextField(
+                value = geminiApiKey,
+                onValueChange = { geminiApiKey = it },
+                modifier = Modifier.fillMaxWidth(),
+                singleLine = true,
+                label = { Text("Gemini API key") },
+                placeholder = { Text("Paste Gemini key here", fontSize = 11.sp) }
+            )
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                OutlinedButton(onClick = {
+                    geminiApiKey = geminiApiKey.trim()
+                    prefs.edit().putString("gemini_api_key", geminiApiKey).apply()
+                    message = "Gemini API key ကို ဖုန်းထဲတွင် သိမ်းပြီးပါပြီ။"
+                }, modifier = Modifier.weight(1f)) { Text("Save key", fontSize = 12.sp) }
+                Button(onClick = { generateGeminiScript() }, enabled = videoUri != null && !geminiBusy, modifier = Modifier.weight(1f)) {
+                    Text(if (geminiBusy) geminiStage else "1. Gemini script", fontSize = 12.sp)
+                }
+            }
+            Button(onClick = { translateWithGemini() }, enabled = subtitleScript.isNotBlank() && !geminiBusy, modifier = Modifier.fillMaxWidth()) {
+                Text("2. Translate with Gemini → Voice only", fontSize = 12.sp)
+            }
             Text("Video တင်ပြီး AI ဆီ script တောင်းတဲ့အခါ ဒီ prompt ကို copy လုပ်သုံးပါ။", color = Color(0xFFA7ACBC), fontSize = 12.sp)
             OutlinedTextField(
                 value = SCRIPT_TRANSCRIPTION_PROMPT,
