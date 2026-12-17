@@ -347,7 +347,16 @@ private fun EditorScreen() {
     var audioTempOutput by remember { mutableStateOf<File?>(null) }
     var audioExtractionPart by remember { mutableIntStateOf(0) }
     var audioExtractionPartCount by remember { mutableIntStateOf(0) }
-    var extractedAudioUris by remember { mutableStateOf<List<Uri>>(emptyList()) }
+    var extractedAudioUris by remember {
+        mutableStateOf(
+            prefs.getString("extracted_audio_uris", "")
+                ?.lineSequence()
+                ?.filter(String::isNotBlank)
+                ?.map(Uri::parse)
+                ?.toList()
+                .orEmpty()
+        )
+    }
     var geminiApiKey by remember { mutableStateOf(prefs.getString("gemini_api_key", "") ?: "") }
     var geminiBusy by remember { mutableStateOf(false) }
     var geminiStage by remember { mutableStateOf("") }
@@ -383,6 +392,7 @@ private fun EditorScreen() {
         voiceTrimStarts = emptyMap()
         voiceSelections = emptyMap()
         voiceSpeeds = emptyMap()
+        extractedAudioUris = emptyList()
         previewPositionMs = 0L
         subtitlePreviewRestartKey++
         showDubbingScreen = false
@@ -397,6 +407,7 @@ private fun EditorScreen() {
                 "draft_subtitle_font", "draft_subtitle_color", "draft_subtitle_x", "draft_subtitle_y",
                 "draft_voice_tracks", "draft_voice_offsets", "draft_voice_trim_durations",
                 "draft_voice_trim_starts", "draft_voice_selections", "draft_voice_speeds",
+                "extracted_audio_uris", "gemini_checkpoint_audio_key", "gemini_checkpoint_completed_parts", "gemini_checkpoint_script",
                 "border_color", "scrolling_caption", "subtitle_color", "logo_x", "logo_y", "logo_scale"
             ).forEach(::remove)
             apply()
@@ -435,6 +446,7 @@ private fun EditorScreen() {
         audioExtractionPartCount = 0
         extractedAudioUris = emptyList()
         prefs.edit()
+            .remove("extracted_audio_uris")
             .remove("gemini_checkpoint_audio_key")
             .remove("gemini_checkpoint_completed_parts")
             .remove("gemini_checkpoint_script")
@@ -483,6 +495,7 @@ private fun EditorScreen() {
                                         audioExtractionProgress = 1f
                                         audioExtractionPart = partCount
                                         extractedAudioUris = savedParts.map(Uri::parse)
+                                        prefs.edit().putString("extracted_audio_uris", savedParts.joinToString("\n")).apply()
                                         val resultText = savedParts.joinToString("\n")
                                         Toast.makeText(context, "$partCount audio part(s) saved to Documents/yelin/audio", Toast.LENGTH_LONG).show()
                                         message = "Original audio split into $partCount M4A part(s), up to 5 minutes each, and saved to Documents/yelin/audio.\n$resultText"
