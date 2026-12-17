@@ -652,12 +652,77 @@ Do not omit dialogue at the beginning or end of this segment."""
         if (geminiBusy) return
         geminiBusy = true; geminiStage = "Gemini translation"
         screenScope.launch {
-            runCatching { GeminiApiClient(key).translateScript(subtitleScript, SCRIPT_TRANSLATION_PROMPT) }
-                .onSuccess { translated ->
-                    subtitleScript = translated; subtitleCues = parseSubtitleScript(translated)
-                    voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
-                    message = "ဘာသာပြန်ပြီးပါပြီ။ Voice Dubbing ထဲဝင်ပြီး All Generate voice ကိုနှိပ်ပါ။"
-                }.onFailure { message = "Gemini ဘာသာပြန်မအောင်မြင်ပါ: ${it.message}" }
+            val sourceCues = runCatching { parseSubtitleScript(subtitleScript) }.getOrElse {
+                message = "Translation မလုပ်နိုင်ပါ: ${it.message}"
+                geminiBusy = false; geminiStage = ""
+                return@launch
+            }
+            val chunks = sourceCues.chunked(40)
+            val sourceKey = subtitleScript.hashCode().toString()
+            val savedKey = prefs.getString("gemini_translation_source_key", null)
+            val translatedCues = mutableListOf<SubtitleCue>().apply {
+                if (savedKey == sourceKey) {
+                    prefs.getString("gemini_translation_partial_script", null)?.let { savedScript ->
+                        addAll(runCatching { parseSubtitleScript(savedScript) }.getOrDefault(emptyList()))
+                    }
+                }
+            }
+            val savedCompleted = if (savedKey == sourceKey) {
+                prefs.getInt("gemini_translation_completed_chunks", 0).coerceIn(0, chunks.size)
+            } else 0
+            val formatCues: (List<SubtitleCue>) -> String = { cues ->
+                cues.sortedBy { it.startMs }.joinToString("\n") { cue ->
+                    val label = cue.speaker.takeUnless { it == SpeakerType.UNKNOWN }?.label
+                    "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] " +
+                        (if (label == null) cue.text else "$label: ${cue.text}")
+                }
+            }
+            runCatching {
+                for (chunkIndex in savedCompleted until chunks.size) {
+                    val chunk = chunks[chunkIndex]
+                    val chunkScript = formatCues(chunk)
+                    val translationPrompt = """$SCRIPT_TRANSLATION_PROMPT
+
+This is translation chunk ${chunkIndex + 1} of ${chunks.size}.
+Translate every line in SOURCE SCRIPT exactly once.
+Keep every timestamp and speaker label unchanged. Return only the timestamped translated script.
+
+SOURCE SCRIPT:
+$chunkScript"""
+                    var lastError: Throwable? = null
+                    var translatedChunk: String? = null
+                    for (attempt in 1..3) {
+                        try {
+                            geminiStage = "Translation ${chunkIndex + 1}/${chunks.size} · attempt $attempt/3"
+                            translatedChunk = GeminiApiClient(key).translateScript("", translationPrompt)
+                            lastError = null
+                            break
+                        } catch (error: Throwable) {
+                            lastError = error
+                            if (attempt < 3) delay(1_000L * (1L shl (attempt - 1)))
+                        }
+                    }
+                    lastError?.let { throw IllegalStateException("Translation chunk ${chunkIndex + 1} failed after 3 retries: ${it.message}", it) }
+                    val completedChunk = translatedChunk ?: error("Translation chunk ${chunkIndex + 1} returned no text.")
+                    translatedCues += parseSubtitleScript(completedChunk)
+                    prefs.edit()
+                        .putString("gemini_translation_source_key", sourceKey)
+                        .putInt("gemini_translation_completed_chunks", chunkIndex + 1)
+                        .putString("gemini_translation_partial_script", formatCues(translatedCues))
+                        .apply()
+                }
+                translatedCues.sortedBy { it.startMs }
+            }.onSuccess { cues ->
+                subtitleScript = formatCues(cues)
+                subtitleCues = cues
+                voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
+                prefs.edit().remove("gemini_translation_source_key").remove("gemini_translation_completed_chunks").remove("gemini_translation_partial_script").apply()
+                message = "ဘာသာပြန်ပြီးပါပြီ။ Voice Dubbing ထဲဝင်ပြီး All Generate voice ကိုနှိပ်ပါ။"
+            }.onFailure {
+                subtitleScript = formatCues(translatedCues)
+                subtitleCues = translatedCues.sortedBy { it.startMs }
+                message = "ဘာသာပြန်မှု ရပ်သွားပါပြီ: ${it.message}. Translate ကို ပြန်နှိပ်ရင် ကျန်တဲ့ chunk ကနေ ဆက်လုပ်ပါမယ်။"
+            }
             geminiBusy = false; geminiStage = ""
         }
     }
