@@ -535,24 +535,56 @@ private fun EditorScreen() {
     fun generateGeminiScript() {
         val key = geminiApiKey.trim()
         if (key.isBlank()) { message = "Gemini API key ကို အရင်ထည့်ပြီး Save လုပ်ပါ။"; return }
-        val audioUri = extractedAudioUris.firstOrNull()
-            ?: run { message = "အရင်ဆုံး Extract original audio ကိုနှိပ်ပြီး audio သိမ်းပါ။ ပြီးမှ Gemini script ကို ကိုယ်တိုင်နှိပ်ပါ။"; return }
+        val audioUris = extractedAudioUris
+        if (audioUris.isEmpty()) {
+            message = "အရင်ဆုံး Extract original audio ကိုနှိပ်ပြီး audio သိမ်းပါ။ ပြီးမှ Gemini script ကို ကိုယ်တိုင်နှိပ်ပါ။"
+            return
+        }
         if (geminiBusy || exporting || extractingAudio) return
         geminiBusy = true; geminiStage = "Gemini script"
         screenScope.launch {
-            val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
+            val mergedCues = mutableListOf<SubtitleCue>()
             runCatching {
-                withContext(Dispatchers.IO) {
-                    context.contentResolver.openInputStream(audioUri)?.use { input -> temp.outputStream().use(input::copyTo) }
-                        ?: error("Extracted audio file could not be opened.")
+                audioUris.forEachIndexed { partIndex, audioUri ->
+                    geminiStage = "Gemini script ${partIndex + 1}/${audioUris.size}"
+                    val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
+                    try {
+                        withContext(Dispatchers.IO) {
+                            context.contentResolver.openInputStream(audioUri)?.use { input ->
+                                temp.outputStream().use(input::copyTo)
+                            } ?: error("Extracted audio part ${partIndex + 1} could not be opened.")
+                        }
+                        val segmentOffsetMs = partIndex * AUDIO_PART_DURATION_MS
+                        val segmentPrompt = """$SCRIPT_TRANSCRIPTION_PROMPT
+
+This is audio segment ${partIndex + 1} of ${audioUris.size}.
+Return timestamps relative to the beginning of this segment (00:00.000), not relative to the full video.
+The app will add the segment offset (${formatSubtitleTime(segmentOffsetMs)}) after receiving your response.
+Do not omit dialogue at the beginning or end of this segment."""
+                        val rawScript = GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", segmentPrompt)
+                        parseSubtitleScript(rawScript).forEach { cue ->
+                            mergedCues += cue.copy(
+                                startMs = cue.startMs + segmentOffsetMs,
+                                endMs = cue.endMs + segmentOffsetMs
+                            )
+                        }
+                    } finally {
+                        temp.delete()
+                    }
                 }
-                GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", SCRIPT_TRANSCRIPTION_PROMPT)
-            }.onSuccess { script ->
-                subtitleScript = script; subtitleCues = parseSubtitleScript(script)
+                mergedCues.sortedBy { it.startMs }
+            }.onSuccess { cues ->
+                subtitleScript = cues.joinToString("\n") { cue ->
+                    val label = cue.speaker.takeUnless { it == SpeakerType.UNKNOWN }?.label
+                    "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] " +
+                        (if (label == null) cue.text else "$label: ${cue.text}")
+                }
+                subtitleCues = cues
                 voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
-                message = "Gemini script ပြီးပါပြီ။ ${subtitleCues.size} subtitle cues ရရှိပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
+                message = "Gemini script ပြီးပါပြီ။ ${cues.size} cues ကို ${audioUris.size} audio parts ကနေ ပေါင်းပြီးပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
             }.onFailure { message = "Gemini script မအောင်မြင်ပါ: ${it.message}" }
-            temp.delete(); geminiBusy = false; geminiStage = ""
+            geminiBusy = false
+            geminiStage = ""
         }
     }
 
