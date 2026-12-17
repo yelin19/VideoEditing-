@@ -434,6 +434,11 @@ private fun EditorScreen() {
         audioExtractionPart = 0
         audioExtractionPartCount = 0
         extractedAudioUris = emptyList()
+        prefs.edit()
+            .remove("gemini_checkpoint_audio_key")
+            .remove("gemini_checkpoint_completed_parts")
+            .remove("gemini_checkpoint_script")
+            .apply()
         val batchId = UUID.randomUUID().toString().take(8)
         val savedParts = mutableListOf<String>()
 
@@ -543,9 +548,28 @@ private fun EditorScreen() {
         if (geminiBusy || exporting || extractingAudio) return
         geminiBusy = true; geminiStage = "Gemini script"
         screenScope.launch {
-            val mergedCues = mutableListOf<SubtitleCue>()
+            val audioKey = audioUris.joinToString("|") { it.toString() }
+            val savedKey = prefs.getString("gemini_checkpoint_audio_key", null)
+            val mergedCues = mutableListOf<SubtitleCue>().apply {
+                if (savedKey == audioKey) {
+                    prefs.getString("gemini_checkpoint_script", null)?.let { savedScript ->
+                        addAll(runCatching { parseSubtitleScript(savedScript) }.getOrDefault(emptyList()))
+                    }
+                }
+            }
+            val savedCompleted = if (savedKey == audioKey) {
+                prefs.getInt("gemini_checkpoint_completed_parts", 0).coerceIn(0, audioUris.size)
+            } else 0
+            val formatCues: (List<SubtitleCue>) -> String = { cues ->
+                cues.sortedBy { it.startMs }.joinToString("\n") { cue ->
+                    val label = cue.speaker.takeUnless { it == SpeakerType.UNKNOWN }?.label
+                    "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] " +
+                        (if (label == null) cue.text else "$label: ${cue.text}")
+                }
+            }
             runCatching {
-                audioUris.forEachIndexed { partIndex, audioUri ->
+                for (partIndex in savedCompleted until audioUris.size) {
+                    val audioUri = audioUris[partIndex]
                     geminiStage = "Gemini script ${partIndex + 1}/${audioUris.size}"
                     val temp = File(context.cacheDir, "gemini-audio-${UUID.randomUUID()}.m4a")
                     try {
@@ -561,28 +585,48 @@ This is audio segment ${partIndex + 1} of ${audioUris.size}.
 Return timestamps relative to the beginning of this segment (00:00.000), not relative to the full video.
 The app will add the segment offset (${formatSubtitleTime(segmentOffsetMs)}) after receiving your response.
 Do not omit dialogue at the beginning or end of this segment."""
-                        val rawScript = GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", segmentPrompt)
-                        parseSubtitleScript(rawScript).forEach { cue ->
+                        var lastError: Throwable? = null
+                        var rawScript: String? = null
+                        for (attempt in 1..3) {
+                            try {
+                                geminiStage = "Gemini part ${partIndex + 1}/${audioUris.size} · attempt $attempt/3"
+                                rawScript = GeminiApiClient(key).transcribeAudio(temp, "audio/mp4", segmentPrompt)
+                                lastError = null
+                                break
+                            } catch (error: Throwable) {
+                                lastError = error
+                                if (attempt < 3) delay(1_000L * (1L shl (attempt - 1)))
+                            }
+                        }
+                        lastError?.let { throw IllegalStateException("Part ${partIndex + 1} failed after 3 retries: ${it.message}", it) }
+                        val completedScript = rawScript ?: error("Part ${partIndex + 1} returned no script.")
+                        parseSubtitleScript(completedScript).forEach { cue ->
                             mergedCues += cue.copy(
                                 startMs = cue.startMs + segmentOffsetMs,
                                 endMs = cue.endMs + segmentOffsetMs
                             )
                         }
+                        prefs.edit()
+                            .putString("gemini_checkpoint_audio_key", audioKey)
+                            .putInt("gemini_checkpoint_completed_parts", partIndex + 1)
+                            .putString("gemini_checkpoint_script", formatCues(mergedCues))
+                            .apply()
                     } finally {
                         temp.delete()
                     }
                 }
                 mergedCues.sortedBy { it.startMs }
             }.onSuccess { cues ->
-                subtitleScript = cues.joinToString("\n") { cue ->
-                    val label = cue.speaker.takeUnless { it == SpeakerType.UNKNOWN }?.label
-                    "[${formatSubtitleTime(cue.startMs)} - ${formatSubtitleTime(cue.endMs)}] " +
-                        (if (label == null) cue.text else "$label: ${cue.text}")
-                }
+                subtitleScript = formatCues(cues)
                 subtitleCues = cues
                 voiceTracks = emptyMap(); voiceOffsets = emptyMap(); voiceTrimDurations = emptyMap(); voiceTrimStarts = emptyMap()
                 message = "Gemini script ပြီးပါပြီ။ ${cues.size} cues ကို ${audioUris.size} audio parts ကနေ ပေါင်းပြီးပါပြီ။ အောက်က Translate ကိုနှိပ်ပါ။"
-            }.onFailure { message = "Gemini script မအောင်မြင်ပါ: ${it.message}" }
+                prefs.edit().remove("gemini_checkpoint_audio_key").remove("gemini_checkpoint_completed_parts").remove("gemini_checkpoint_script").apply()
+            }.onFailure {
+                subtitleScript = formatCues(mergedCues)
+                subtitleCues = mergedCues.sortedBy { it.startMs }
+                message = "Gemini script ရပ်သွားပါပြီ: ${it.message}. Gemini script ကို ပြန်နှိပ်ရင် ကျန်တဲ့ part ကနေ ဆက်လုပ်ပါမယ်။"
+            }
             geminiBusy = false
             geminiStage = ""
         }
